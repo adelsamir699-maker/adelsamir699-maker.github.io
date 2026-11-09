@@ -482,6 +482,7 @@
       treasury = []; suppliers = []; supplierTxs = []; purchases = [];
       accounts = []; journalEntries = []; users = []; vouchers = [];
       saleReturns = []; purchaseReturns = []; fixedAssets = [];
+      shifts = []; carTrips = []; checks = [];
       scSheets = []; scSheetCur = null;
       // 🧮 بناء 145: ورق الجرد على القرص **ما اتمسحش** (مفتاحه بره LS_ALL_KEYS عمدًا)، بس
       // الذاكرة اتفضّت ⇒ لازم «آخر مفتاح قرينا منه» يمسح هو كمان. بدون ده `scResyncOrg()`
@@ -18278,8 +18279,11 @@ id: nextVoucherId(),
           '<button class="btn small van-settle-btn" type="button" data-vanact="settle" data-tid="' + esc(mine.id) + '">🔒 قفل وتصفية الرحلة</button>';
       } else { banner.hidden = true; banner.innerHTML = ""; }
     }
+    const compCars = vanCarNames().map(normalizeAr);
     const rows = (carTrips || []).filter((t) => {
       if (!t) return false;
+      // 🛡️ عزل الشركات: استبعاد حركات سيارات شركات أخرى
+      if (compCars.length && !compCars.includes(normalizeAr(t.carName))) return false;
       // 🚚 بناء 262: المندوب يشوف رحلاته هو بس
       if (vanIsRepUser() && !vanTripIsMine(t)) return false;
       if (fstatus !== "all" && String(t.status || "open") !== fstatus) return false;
@@ -19920,8 +19924,11 @@ id: nextVoucherId(),
     const push = (at, kind, car, rep, desc, amount) => {
       out.push({ at: String(at || ""), kind: kind, car: car || "", rep: rep || "", desc: desc || "", amount: Number(amount) || 0 });
     };
+    const compCars = vanCarNames().map(normalizeAr);
     (carTrips || []).forEach((t) => {
       if (!t) return;
+      // 🛡️ عزل الشركات: استبعاد حركات سيارات شركات أخرى
+      if (compCars.length && !compCars.includes(normalizeAr(t.carName))) return;
       if (t.openedAt) push(t.openedAt, "تحميل", t.carName, t.repName,
         "تحميل " + ((t.loaded || []).length) + " صنف — " + fmt(vanTripLoadedCount(t)) + " وحدة", vanLoadedCost(t));
       vanTripExpenses(t).forEach((e) => push(e.at, "مصروف", t.carName, t.repName,
@@ -19941,7 +19948,8 @@ id: nextVoucherId(),
   function renderVanMonitor() {
     const body = $("#vanMonBody");
     if (!body) return;
-    const open = (carTrips || []).filter((t) => t && t.status === "open");
+    const compCarsMon = vanCarNames().map(normalizeAr);
+    const open = (carTrips || []).filter((t) => t && t.status === "open" && (!compCarsMon.length || compCarsMon.includes(normalizeAr(t.carName))));
     // الملخص
     const sum = $("#vanMonSummary");
     if (sum) {
@@ -29097,7 +29105,10 @@ const pwEye = document.getElementById("btnShowPass");
     shifts = ms.merged;
     if (ms.extras > 0) changed.push("cashier_shifts");
     // 🚚 بناء 178: رحلات سيارات المناديب
-    step("car_trips", S.car_trips, carTrips, function (v) { carTrips = v; });
+    // 🛡️ عزل الشركات: لا نعتمد محلياً رحلات لسيارات غير مسجلة في الشركة الحالية
+    const compCarsAdopt = vanCarNames().map(normalizeAr);
+    const safeLocalTrips = compCarsAdopt.length ? (carTrips || []).filter((t) => t && compCarsAdopt.includes(normalizeAr(t.carName))) : (carTrips || []);
+    step("car_trips", S.car_trips, safeLocalTrips, function (v) { carTrips = v; });
     // 🧾 بناء 190: الشيكات — دمج بنفس الهوية (local_id)
     step("checks", S.checks, checks, function (v) { checks = v; });
     // 🧾 بناء 190: تأمين «إنستا باي»/«المحفظة» الافتراضيتين بعد اعتماد السحابة
