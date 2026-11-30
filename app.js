@@ -1136,8 +1136,14 @@
   }
   function treasuryPrimaryByAccount() {
     const primary = {};
-    (treasury || []).forEach((t) => {
-      if (!t || t.deleted) return;
+    const RANK = { cash: 0, bank: 1, instapay: 2, wallet: 3 };
+    // 🆕 بناء 314: بنك وإنستا باي بيشيروا لنفس حساب 1.1.2. لازم نختار «البنك» قبل إنستا باي،
+    // وإلا الرصيد هيظهر في صف إنستا باي والبنك هيطلع صفر (ترتيب الصفوف من السحابة مش مضمون).
+    (treasury || []).filter((t) => t && !t.deleted).slice().sort((a, b) => {
+      const ra = RANK[a.type || "cash"] == null ? 9 : RANK[a.type || "cash"];
+      const rb = RANK[b.type || "cash"] == null ? 9 : RANK[b.type || "cash"];
+      return ra - rb || (Number(a.id) || 0) - (Number(b.id) || 0);
+    }).forEach((t) => {
       const a = accForTreasuryAcc(t);
       if (!a) return;
       const k = Number(a.id);
@@ -16647,28 +16653,20 @@ id: nextVoucherId(),
     // فالقيود اليدوية وتحصيلات العملاء القديمة ما تضيعش من عمود الحركة.
     if (treasuryLedgerReady()) {
       const primary = treasuryPrimaryByAccount();
-      const byAcc = {};
-      treasury.forEach((t) => {
-        if (!t || t.deleted) return;
-        const a = accForTreasuryAcc(t);
-        if (!a) return;
-        const k = Number(a.id);
-        (byAcc[k] || (byAcc[k] = [])).push(t.id);
-      });
       treasury.forEach((t) => {
         const a = accForTreasuryAcc(t);
-        if (a && primary[Number(a.id)] === t) map[t.id].in = accountOpening(a);
+        if (a && primary[Number(a.id)] === t && map[t.id]) map[t.id].in = accountOpening(a);
       });
+      // 🆕 بناء 314: الحركة تُضاف لصفّ واحد بس (الصف الأساسي للحساب) — ما تتكررش على البنك وإنستا باي مع بعض.
       (journalEntries || []).forEach((j) => {
         ((j && j.lines) || []).forEach((l) => {
           const a = (accounts || []).find((x) => x && Number(x.id) === Number(l && l.accountId));
           if (!a) return;
-          (byAcc[Number(a.id)] || []).forEach((tid) => {
-            const target = map[tid];
-            if (!target) return;
-            if (Number(l.debit) > 0) target.in += Number(l.debit) || 0;
-            if (Number(l.credit) > 0) target.out += Number(l.credit) || 0;
-          });
+          const t = primary[Number(a.id)];
+          const target = t && map[t.id];
+          if (!target) return;
+          if (Number(l.debit) > 0) target.in += Number(l.debit) || 0;
+          if (Number(l.credit) > 0) target.out += Number(l.credit) || 0;
         });
       });
       Object.keys(map).forEach((k) => { map[k].in = round2(map[k].in); map[k].out = round2(map[k].out); });
