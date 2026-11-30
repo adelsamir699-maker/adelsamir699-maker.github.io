@@ -1128,12 +1128,40 @@
     return Math.round(sum * 100) / 100;
   }
 
+  // 🆕 بناء 313: الخزينة والدليل مصدر واحد. لما القيود تكون نازلة، رصيد الخزينة = رصيد
+  // الحساب المقابل في الدليل (الافتتاحي الثابت + القيود) — يشمل الافتتاحي والقيود اليدوية.
+  function treasuryLedgerReady() {
+    return typeof jrnStillLoading === "function" && !jrnStillLoading() &&
+      Array.isArray(journalEntries) && Array.isArray(accounts);
+  }
+  function treasuryPrimaryByAccount() {
+    const primary = {};
+    (treasury || []).forEach((t) => {
+      if (!t || t.deleted) return;
+      const a = accForTreasuryAcc(t);
+      if (!a) return;
+      const k = Number(a.id);
+      if (primary[k] == null) primary[k] = t;
+    });
+    return primary;
+  }
   function recalculateTreasuryBalances() {
     if (!Array.isArray(treasury)) return;
     reconcileTreasuryWithTxs();
     const moversReady = treasuryMoversReady();
+    const ledgerReady = treasuryLedgerReady();
+    const primary = ledgerReady ? treasuryPrimaryByAccount() : {};
     treasury.forEach((tr) => {
       const tid = Number(tr.id);
+      if (ledgerReady) {
+        const a = accForTreasuryAcc(tr);
+        if (a) {
+          // أكتر من خزينة لنفس الحساب (بنك + إنستا) ⇒ الرصيد في صف واحد بس عشان ما يتعدّدش.
+          tr.balance = primary[Number(a.id)] === tr ? accountCurrent(a) : 0;
+          syncTreasuryItemToSett(tr);
+          return;
+        }
+      }
       // 🛡️ بناء 267 (١): الحركة لسه بتنزل ⇒ ممنوع أعيد الحساب على بيانات ناقصة
       if (!moversReady) { syncTreasuryItemToSett(tr); return; }
       let txNet = 0;
@@ -1878,6 +1906,8 @@
     ensureChecksAccounts();
     // 🧹 بناء 264: شفاء أي ترحيل مكرّر لنفس المستند في القيود المحمّلة من القرص
     try { jrnDedupeHeal(); } catch (e) { }
+    // 🆕 بناء 313: نبني كاش الأرصدة من الافتتاحي الثابت + القيود قبل أي شاشة أو تحذير.
+    try { recomputeAccountBalances(); } catch (e) { }
     try { auditAccountTreeWarnings(); } catch (e) { }
     try { auditLedgerBalanceWarnings(); } catch (e) { }
   }
@@ -2370,6 +2400,8 @@
     journalEntries.forEach((j) => { const n = Number(j && j.id) || 0; if (n > JRN_ID_FLOOR) JRN_ID_FLOOR = n; });
     idFloorsSave();
     localStorage.setItem(LS_JOURNAL, JSON.stringify(journalEntries));
+    // 🆕 بناء 313: كاش الرصيد الجاري يتعاد من الافتتاحي الثابت + القيود بعد كل ترحيل.
+    try { recomputeAccountBalances(); saveAccounts(); } catch (e) { }
     journalTrackChanges();
     const sync = journalQueuePush(); syncToLocalDisk(); return sync;
   }
@@ -5734,6 +5766,11 @@
     return Math.round((revenue - cost) * 100) / 100;
   }
   function netSaleProfit(within) {
+    // 🆕 بناء 313: اللوحة والميزانية والميزان بيقرأوا نفس مصدر الربح (الدليل + القيود).
+    // الحساب القديم بيشتغل بس لو القيود لسه ما نزلتش (وضع أوفلاين قديم).
+    if (Array.isArray(journalEntries) && journalEntries.length && Array.isArray(accounts) && accounts.length) {
+      return profitFromLedger(within);
+    }
     const discOf = (d) => Number(d && (d.discountAmount != null ? d.discountAmount : d.discount)) || 0;
     const sold = sales.filter((s) => within(s.invoiceDate)).reduce((m, s) => m + profitMarginOf(s.items, discOf(s)), 0);
     const returned = saleReturns.filter((r) => within(retDateOf(r))).reduce((m, r) => m + profitMarginOf(r.items, discOf(r)), 0);
@@ -16606,6 +16643,37 @@ id: nextVoucherId(),
   function treasuryAmounts() {
     const map = {};
     treasury.forEach((t) => (map[t.id] = { in: 0, out: 0 }));
+    // 🆕 بناء 313: لما القيود نازلة، «الوارد/الصادر» بيتبنوا من الدليل نفسه (افتتاحي + قيود)،
+    // فالقيود اليدوية وتحصيلات العملاء القديمة ما تضيعش من عمود الحركة.
+    if (treasuryLedgerReady()) {
+      const primary = treasuryPrimaryByAccount();
+      const byAcc = {};
+      treasury.forEach((t) => {
+        if (!t || t.deleted) return;
+        const a = accForTreasuryAcc(t);
+        if (!a) return;
+        const k = Number(a.id);
+        (byAcc[k] || (byAcc[k] = [])).push(t.id);
+      });
+      treasury.forEach((t) => {
+        const a = accForTreasuryAcc(t);
+        if (a && primary[Number(a.id)] === t) map[t.id].in = accountOpening(a);
+      });
+      (journalEntries || []).forEach((j) => {
+        ((j && j.lines) || []).forEach((l) => {
+          const a = (accounts || []).find((x) => x && Number(x.id) === Number(l && l.accountId));
+          if (!a) return;
+          (byAcc[Number(a.id)] || []).forEach((tid) => {
+            const target = map[tid];
+            if (!target) return;
+            if (Number(l.debit) > 0) target.in += Number(l.debit) || 0;
+            if (Number(l.credit) > 0) target.out += Number(l.credit) || 0;
+          });
+        });
+      });
+      Object.keys(map).forEach((k) => { map[k].in = round2(map[k].in); map[k].out = round2(map[k].out); });
+      return map;
+    }
     const bump = (id, side, amt) => {
       const k = Number(id);
       const target = map[k] || map[String(id)];
@@ -20492,8 +20560,11 @@ id: nextVoucherId(),
     saveTreasury();
     syncTreasuryItemToSett(t);
     saveVouchers();
-    // 🆕 بناء 149 (سطر ٢): السند يترحّل لقيد بالحساب المقابل المختار (بلا اختيار = بلا قيد)
-    postVoucherJournal(vRow, t, chosenVoucherAcc());
+    // 🆕 بناء 313: السند لازم قيد مقابل؛ لو الترحيل ما كملش نظهر تحذير بدل ما الرصيد يكبر بلا قيد.
+    const vPosted = postVoucherJournal(vRow, t, chosenVoucherAcc());
+    if (!vPosted) {
+      try { toast("السند اتحفظ، لكن القيد المقابل ناقص — الرصيد مش هيظهر في الدليل لحد ما يتسجّل.", "warning"); } catch (e) { }
+    }
     hideModal("mVoucher");
     addActivity(voucherMode === "in" ? "سند قبض" : "سند صرف", (voucherMode === "in" ? "قبض إيراد" : "صرف مصروف") + " بمبلغ " + fmt(amount) + " ج.م (" + t.name + ")");
     toast("تم حفظ السند بنجاح.", "success");
@@ -20672,6 +20743,43 @@ id: nextVoucherId(),
   function accountTypeName(t) {
     return t === "group" ? "مجموعة" : t === "asset" ? "أصل" : t === "liability" ? "التزام" : t === "equity" ? "حقوق ملكية" : t === "revenue" ? "إيراد" : "مصروف";
   }
+  /* ===== 🆕 بناء 313: OPENING_IMMUTABLE_START =====
+     الافتتاحي (openingBalance) بقى ثابت زي ما المالك قرر. الرصيد الجاري = الافتتاحي + صافي القيود.
+     مفيش دالة في البلوك ده (ولا أي دالة تانية) تكتب على openingBalance. */
+  function accountOpening(a) {
+    return round2(Number(a && a.openingBalance) || 0);
+  }
+  function accountJournalNet(a) {
+    if (!a) return 0;
+    let net = 0;
+    (journalEntries || []).forEach((j) => {
+      ((j && j.lines) || []).forEach((l) => {
+        if (Number(l && l.accountId) === Number(a.id)) net += (Number(l.debit) || 0) - (Number(l.credit) || 0);
+      });
+    });
+    return round2(net);
+  }
+  function accountCurrent(a) {
+    return round2(accountOpening(a) + accountJournalNet(a));
+  }
+  function recomputeAccountBalances() {
+    (accounts || []).forEach((a) => { if (a) a.balance = accountCurrent(a); });
+  }
+  // مصدر واحد للربح: الدليل + القيود. المستخدم في اللوحة والميزانية والميزان.
+  function profitFromLedger(within) {
+    let total = 0;
+    (journalEntries || []).forEach((j) => {
+      if (within && !within(j && j.date)) return;
+      ((j && j.lines) || []).forEach((l) => {
+        const a = (accounts || []).find((x) => x && Number(x.id) === Number(l && l.accountId));
+        if (!a) return;
+        if (a.type === "revenue") total += (Number(l.credit) || 0) - (Number(l.debit) || 0);
+        else if (a.type === "expense") total += (Number(l.credit) || 0) - (Number(l.debit) || 0);
+      });
+    });
+    return round2(total);
+  }
+  /* ===== 🆕 بناء 313: OPENING_IMMUTABLE_END ===== */
   function auditAccountTreeWarnings() {
     if (!Array.isArray(accounts)) return;
     const seen = {};
@@ -20686,26 +20794,18 @@ id: nextVoucherId(),
         warnAccountOnce("root:" + code, "تحذير: الحساب الرئيسي " + code + " «" + (a.nameAr || "") + "» نوعه «" + accountTypeName(a.type) + "» بدل «مجموعة» — راجعه.");
     });
   }
-  /* 🛡 كل شركة: الرصيد المخزّن لازم يساوي صافي القيود (مدين − دائن).
-     تحذير ظاهر فقط — ما فيش أي تعديل صامت للبيانات. */
+  /* 🛡 بناء 313: الافتتاحي بقى ثابت، فالمطابقة بقت بين «الرصيد المخزّن» و «الافتتاحي + القيود».
+     تحذير ظاهر فقط — ما فيش أي تعديل صامت للبيانات ولا للافتتاحي. */
   function auditLedgerBalanceWarnings() {
     if (!Array.isArray(accounts) || !Array.isArray(journalEntries)) return;
-    const nets = {};
-    (journalEntries || []).forEach(function (j) {
-      ((j && j.lines) || []).forEach(function (l) {
-        const id = Number(l && l.accountId);
-        if (!id) return;
-        nets[id] = round2((nets[id] || 0) + (Number(l.debit) || 0) - (Number(l.credit) || 0));
-      });
-    });
     const bad = [];
     (accounts || []).forEach(function (a) {
-      if (!a || a.id == null) return;
-      const diff = round2((Number(a.openingBalance) || 0) - (nets[Number(a.id)] || 0));
+      if (!a || a.id == null || a.balance == null) return;
+      const diff = round2(Number(a.balance) - accountCurrent(a));
       if (Math.abs(diff) > 0.005) bad.push(String(a.code || a.id));
     });
     if (bad.length) {
-      warnAccountOnce("ledger:count", "تحذير: " + bad.length + " حساب رصيده مش مطابق لدفتر الأستاذ (مثال: " + bad.slice(0, 5).join("، ") + ") — راجع الدليل والقيود.");
+      warnAccountOnce("ledger:count", "تحذير: " + bad.length + " حساب رصيده المخزّن مش مطابق لدفتر الأستاذ (مثال: " + bad.slice(0, 5).join("، ") + ") — الرصيد بيتحسب من الافتتاحي + القيود، راجع الدليل.");
     }
   }
 
@@ -22082,27 +22182,16 @@ id: nextVoucherId(),
     const hit = JRN_DEDUPE_PREFIXES.some((p) => up === p || up.indexOf(p) === 0);
     return hit ? up : "";
   }
-  // أثر قيد محذوف على أرصدة حساباته — بالقياس، ومش بيلمس حسابًا سليمًا أصلًا
+  // 🆕 بناء 313: بعد حذف قيد مكرر ما فيش «شفاء» بالطرح من الافتتاحي. الرصيد الجاري
+  // بيتعاد حسابه من الدليل (الافتتاحي الثابت + القيود الباقية) بس، مع إعادة بناء الكاش.
   function jrnHealAccountEffects(dropped) {
-    const nets = {};
-    (dropped || []).forEach((j) => (j.lines || []).forEach((l) => {
-      const id = Number(l.accountId);
-      if (!id) return;
-      nets[id] = round2((nets[id] || 0) + ((Number(l.debit) || 0) - (Number(l.credit) || 0)));
+    const touched = {};
+    (dropped || []).forEach((j) => ((j && j.lines) || []).forEach((l) => {
+      const id = Number(l && l.accountId);
+      if (id) touched[id] = 1;
     }));
-    const fixed = [];
-    Object.keys(nets).forEach((k) => {
-      const a = accounts.find((x) => Number(x.id) === Number(k));
-      if (!a) return;
-      let glSum = 0;
-      journalEntries.forEach((e) => (e.lines || []).forEach((l) => {
-        if (Number(l.accountId) === Number(k)) glSum += (Number(l.debit) || 0) - (Number(l.credit) || 0);
-      }));
-      glSum = round2(glSum);
-      const cur = round2(Number(a.openingBalance) || 0);
-      if (Math.abs(cur - round2(glSum + nets[k])) < 0.005) { a.openingBalance = glSum; fixed.push(k); }
-    });
-    return fixed;
+    try { recomputeAccountBalances(); } catch (e) { }
+    return Object.keys(touched);
   }
   function jrnDedupeHeal(opts) {
     const silent = !!(opts && opts.silent);
@@ -22139,7 +22228,7 @@ id: nextVoucherId(),
       try { renderJournal(); } catch (e) { }
       if (!silent && drop.length) {
         try {
-          toast("🧹 اتشال " + drop.length + " قيد مكرّر لنفس المستند — الأرصدة اتظبطت تلقائيًا.", "warning");
+          toast("🧹 اتشال " + drop.length + " قيد مكرّر لنفس المستند — الأرصدة اتحسبت من القيود الباقية من غير ما نلمس الافتتاحي.", "warning");
         } catch (e) { }
       }
     }
@@ -22510,13 +22599,15 @@ id: nextVoucherId(),
     if (Math.abs(d - c) > 0.01) return { error: "unbalanced" };
     return { lines: lines, debit: d, credit: c };
   }
-  // تسوية أرصدة الدليل سطر-سطر (مدين +/دائن −) — نفس عرف saveJournal، وبيصح مع 3 أسطر
+  // 🆕 بناء 313: تسوية «كاش الرصيد الجاري» فقط. الافتتاحي اتجمد نهائيًا، والرصيد الحقيقي
+  // بيتحسب دايمًا من accountCurrent = openingBalance + صافي القيود.
   function settleJrnLines(lines, sign) {
     (lines || []).forEach((l) => {
       const a = accounts.find((x) => Number(x.id) === Number(l.accountId));
       if (!a) return;
       const netLine = ((Number(l.debit) || 0) - (Number(l.credit) || 0)) * sign;
-      a.openingBalance = round2((Number(a.openingBalance) || 0) + netLine);
+      const base = Number.isFinite(Number(a.balance)) ? Number(a.balance) : accountCurrent(a);
+      a.balance = round2(base + netLine);
     });
   }
   // النص الودّي اللي يشرح إيه الناقش (بلا أي مصطلح تقني للعميل)
@@ -22816,8 +22907,11 @@ id: nextVoucherId(),
     if (!(amount > 0)) return null;
     ensureJrnStd();
     const cashAcc = accForTreasuryAcc(t);
-    // طرف واحد بس (حساب الخزينة نفسه) أو مافيش طرف تاني ⇒ بلا قيد: ممنوع رقم متخيّل
-    if (!otherAcc || Number(otherAcc.id) === Number(cashAcc && cashAcc.id)) return null;
+    // 🆕 بناء 313: السند ما يتحفظش بلا طرف مقابل حقيقي. لو حصل (سند قديم) نظهر تحذير بدل ما نكتب قيد وهمي.
+    if (!otherAcc || Number(otherAcc.id) === Number(cashAcc && cashAcc.id)) {
+      try { toast("السند اتحفظ بلا حساب مقابل صحيح، فما اترحّلش للقيود — افتح «شاشة الحسابات» وضيف الحساب ثم سجّل القيد يدويًا.", "warning"); } catch (e) { }
+      return null;
+    }
     const plan = voucherJrnPlan(v.type, cashAcc, otherAcc, amount);
     if (plan.error) {
       toast("السند اتحفظ تمام. الترحيل التلقائي للقيود ما كملش لأن " +
@@ -22991,12 +23085,9 @@ id: nextVoucherId(),
           }
         });
       });
-    let net = 0;
-    rows.forEach((r) => { net += r.debit - r.credit; });
-    // النمود القديم بيحدّث openingBalance مع كل قيد (هو الرصيد الجاري فعليًا) —
-    // فالافتتاحي الصحيح = الجاري − محصل كل القيود، وبعدها الجاري من جديد سطر بسطر بلا ازدواج.
-    let run = Math.round((Number(acc.openingBalance || 0) - net) * 100) / 100;
-    const opening = run;
+    // 🆕 بناء 313: الافتتاحي ثابت ومحفوظ كما هو — الكشف يبدأ منه ويمشي على القيود سطر بسطر.
+    const opening = accountOpening(acc);
+    let run = opening;
     rows.forEach((r) => { run = Math.round((run + r.debit - r.credit) * 100) / 100; r.run = run; });
     return { acc: acc, rows: rows, opening: opening, final: run };
   }
@@ -23073,6 +23164,12 @@ id: nextVoucherId(),
      فما تعيدش ترحيل مستند له قيد، وما تكررش على أي جهاز؛ (٣) مستند بلا رقم صالح (مفتاح فاضي)
      ما يُترحّلش أصلاً (وإلا تتكرر للأبد)؛ (٤) تصحيح **صامت** بلا رسائل — أي مستند حسابه الناقص
      يُتخطّى بلا إزعاج، والفاتورة نفسها ما تتأثرش. */
+  const jrnHealWarned = {};
+  function jrnHealWarn(key, msg) {
+    if (jrnHealWarned[key]) return;
+    jrnHealWarned[key] = 1;
+    try { toast(msg, "warning"); } catch (e) { }
+  }
   function jrnHealTreasury(o) {
     /* 🔧 بناء 258 (بند #29): التصحيح الذاتي ما يخمّنش الخزينة من نص وسيلة الدفع.
        قبل كده «تحويل بنكي» كان بياخد أول بنك، و«محفظة» أول محفظة — ممكن يترحّل الجزء
@@ -23082,13 +23179,23 @@ id: nextVoucherId(),
        ٣) آجل/شيك/بنك/محفظة بلا معرّف ⇒ نتخطّى (مفيش تخمين). */
     if (!o) return null;
     if (o.treasuryId != null && o.treasuryId !== "") {
-      return treasury.find((x) => Number(x.id) === Number(o.treasuryId)) || null;
+      const found = treasury.find((x) => Number(x.id) === Number(o.treasuryId)) || null;
+      if (!found) jrnHealWarn("tr:missing:" + Number(o.treasuryId), "تحذير: مستند ماله خزينة صالحة — القيد اتسجّل بلا طرف نقدي، راجعه.");
+      return found;
     }
     const pm = String(o.paymentMethod || "");
     if (pm === "آجل" || pm.indexOf("شيك") >= 0 || pm.indexOf("بنك") >= 0 ||
-        pm.indexOf("محفظ") >= 0 || pm.indexOf("إنستا") >= 0 || pm.indexOf("انستا") >= 0) return null;
+        pm.indexOf("محفظ") >= 0 || pm.indexOf("إنستا") >= 0 || pm.indexOf("انستا") >= 0) {
+      jrnHealWarn("tr:method:" + pm, "تحذير: مستند وسيلة دفعه «" + pm + "» بلا خزينة محددة — اترحّل بلا طرف نقدي (مفيش تخمين).");
+      return null;
+    }
     const cashBoxes = treasury.filter((x) => x && x.type === "cash");
-    return cashBoxes.length === 1 ? cashBoxes[0] : null;
+    if (cashBoxes.length !== 1) {
+      jrnHealWarn("tr:ambiguous", "تحذير: أكتر من صندوق نقدي بلا خزينة محددة — مفيش ترحيل تخميني، راجع المستند.");
+      return null;
+    }
+    jrnHealWarn("tr:single", "تنبيه: مستند بلا خزينة محددة اترحّل على الصندوق النقدي الوحيد — راجعه لو مش هو المقصود.");
+    return cashBoxes[0];
   }
   function jrnHealEntry(desc, date, ref, refId, plan) {
     return {
@@ -23408,9 +23515,9 @@ id: nextVoucherId(),
     if (STD_ACC_CODES[String(a.code || "")]) return true;
     return STD_ACC_NAMES[String(a.nameAr || "")] === a.type;
   }
-  // رصيد حساب واحد بإشارته الطبيعية (نفس معنى الرصيد الجاري المحفوظ في openingBalance)
+  // 🆕 بناء 313: رصيد حساب واحد بإشارته الطبيعية من نفس مصدر الدليل (الافتتاحي + القيود).
   function accOwnBalance(a) {
-    const n = (Number(a.openingBalance) || 0) * (a.type === "asset" || a.type === "expense" ? 1 : -1);
+    const n = accountCurrent(a) * (a.type === "asset" || a.type === "expense" ? 1 : -1);
     return Math.round(n * 100) / 100;
   }
   let chartTreeBound = false;
@@ -23511,24 +23618,19 @@ id: nextVoucherId(),
       .filter((c) => c && !c.deleted && c.status === "pending" && !checkIsOut(c))
       .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
 
-    if (chkAcc && round2(chkAcc.openingBalance || 0) > round2(activePendingChecksSum) + 0.01) {
-      const diff = round2((Number(chkAcc.openingBalance) || 0) - activePendingChecksSum);
-      chkAcc.openingBalance = round2(activePendingChecksSum);
-      if (debtAcc) {
-        debtAcc.openingBalance = round2((Number(debtAcc.openingBalance) || 0) + diff);
-      }
-      dirtyAccounts = true;
+    if (chkAcc && round2(accountOpening(chkAcc)) > round2(activePendingChecksSum) + 0.01) {
+      // 🆕 بناء 313: الافتتاحي اتجمد — ما نقلّش فلوس منه للمديونيات بالصمت. تحذير ظاهر بدل التعديل.
+      try { warnAccountOnce("chk:opening", "تحذير: رصيد حساب الشيكات الافتتاحي مش مطابق للشيكات المعلقة — راجع القيود، الافتتاحي ما اتعدلش."); } catch (e) { }
     }
 
-    // 5) تصفير أرصدة الحسابات الأب (المجموعات) في الدليل إن وُجدت لمنع تكرار المبالغ
+    // 5) 🆕 بناء 313: حسابات الأب (المجموعات) اللي ليها افتتاحي قديم — تحذير بس، من غير تصفير صامت.
     const parentIds = new Set();
     (Array.isArray(accounts) ? accounts : []).forEach((a) => {
       if (a && Number(a.parentId) > 0) parentIds.add(Number(a.parentId));
     });
     (Array.isArray(accounts) ? accounts : []).forEach((a) => {
-      if (a && parentIds.has(Number(a.id)) && Number(a.openingBalance || 0) !== 0) {
-        a.openingBalance = 0;
-        dirtyAccounts = true;
+      if (a && parentIds.has(Number(a.id)) && Math.abs(accountOpening(a)) > 0.005) {
+        try { warnAccountOnce("parent:opening:" + String(a.code || a.id), "تحذير: الحساب الأب «" + String(a.code || a.id) + "» ليه رصيد افتتاحي — راجع الدليل، الافتتاحي ما اتصفّرش تلقائيًا."); } catch (e) { }
       }
     });
 
@@ -24133,8 +24235,9 @@ id: nextVoucherId(),
     return false;
   }
   const bsRound = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  // في النموذج الحالي openingBalance = الرصيد الجاري بعلامة المدين، فأرصدة الدائن بتترجع للإشارة الصح
-  const bsLedgerValue = (a) => bsRound((a.openingBalance || 0) * (a.type === "asset" || a.type === "expense" ? 1 : -1));
+  // 🆕 بناء 313: الرصيد الجاري بعلامة المدين = accountCurrent (افتتاحي ثابت + قيود)،
+  // فأرصدة الدائن (التزامات/حقوق/إيرادات) بتترجع للإشارة الصح.
+  const bsLedgerValue = (a) => bsRound(accountCurrent(a) * (a.type === "asset" || a.type === "expense" ? 1 : -1));
   const bsHasChild = (a) => accounts.some((x) => Number(x.parentId) === Number(a.id));
   // مطابقة المجموعة على مستوى جزء كامل: "1.1" تاخد 1.1 و 1.1.x لكن ما تاخدش 1.10
   // + في الدليل بلا نقاط: المجموعة "3.1" تطابق كود "141"؟ لأ — بتطابق نسختها بلا نقاط "31"،
@@ -24156,6 +24259,33 @@ id: nextVoucherId(),
     return hit
       .sort((a, b) => String(a.code || "").localeCompare(String(b.code || "")))
       .map((a) => [a.nameAr + " (" + a.code + ")", bsLedgerValue(a)]);
+  }
+  // 🆕 بناء 313: البنود التشغيلية (نقد/بنوك/محافظ/مخزون/مديونيات/مستحقات) تقرأ من نفس
+  // projector اللي بيقرأ منه دفتر الأستاذ — الافتتاحي الثابت + القيود. مفيش مصدر تاني.
+  function bsAccByRole(codes, names) {
+    const cs = (codes || []).map((c) => String(c));
+    const ns = names || [];
+    return (accounts || []).find((a) => a && a.isActive !== false && (
+      cs.indexOf(String(a.code || "")) >= 0 || ns.some((n) => String(a.nameAr || "").indexOf(n) >= 0)
+    )) || null;
+  }
+  function bsRoleValue(codes, names) {
+    const a = bsAccByRole(codes, names);
+    return a ? bsLedgerValue(a) : 0;
+  }
+  function bsTreasuryValue(type) {
+    const seen = {};
+    let total = 0;
+    (treasury || []).forEach((t) => {
+      if (!t || t.deleted) return;
+      const kind = t.type || "cash";
+      if (kind !== type) return;
+      const a = accForTreasuryAcc(t);
+      if (!a || seen[Number(a.id)]) return;   // إنستا باي والبنك نفس الحساب ⇒ عد مرة واحدة
+      seen[Number(a.id)] = 1;
+      total += bsLedgerValue(a);
+    });
+    return bsRound(total);
   }
 
   // سند طرفه (المقابل) حساب حقوق ملكية = رأس مال/مسحوبات شريك ⇒ يُستثنى من معادلة الربح (ليس مصروفًا/إيرادًا)
@@ -24471,10 +24601,12 @@ id: nextVoucherId(),
   }
 
   function balanceSheetData() {
-    const cash = bsRound(treasury.filter((t) => !t.type || t.type === "cash").reduce((m, t) => m + (t.balance || 0), 0));
-    const bank = bsRound(treasury.filter((t) => t.type === "bank").reduce((m, t) => m + (t.balance || 0), 0));
-    const wallet = bsRound(treasury.filter((t) => t.type === "wallet").reduce((m, t) => m + (t.balance || 0), 0));
-    const custDebts = bsRound(customers.reduce((m, c) => m + Math.max(c.currentBalance || 0, 0), 0));
+    // 🆕 بناء 313: نفس مصدر الدليل لكل البنود النقدية/المديونيات — لا خزائن منفصلة ولا كاش قديم.
+    const cash = bsTreasuryValue("cash");
+    const bank = bsTreasuryValue("bank");
+    const wallet = bsTreasuryValue("wallet");
+    const custAcc = bsAccByRole(["1.1.5"], ["مديونيات العملاء"]);
+    const custDebts = custAcc ? bsLedgerValue(custAcc) : bsRound(customers.reduce((m, c) => m + Math.max(c.currentBalance || 0, 0), 0));
     /* 🆕 بناء 264 — البضاعة المحمّلة على سيارة مندوب **مش مخزون**، هي ذمة على المندوب (1.1.6).
        قيد التحميل بينقلها من «1.1.4 المخزون» إلى «1.1.6 ذمم مناديب البيع» بالتكلفة المجمَّدة،
        فلو حسبناها في بند المخزون كمان بتتعدّ مرتين ويطلع المركز المالي غير متوازن بقيمتها.
@@ -24482,8 +24614,10 @@ id: nextVoucherId(),
        الحل: نخصم من بند المخزون **باقي بضاعة الرحلات اللي ليها قيد تحميل فعلي** بنفس التكلفة
        المجمَّدة اللي اترحّلت (vanReturnedCost) ⇒ بند المخزون + بند ذمم المناديب = القيمة الحقيقية. */
     const vanGoods = (typeof vanCustodyGoodsCost === "function") ? vanCustodyGoodsCost() : 0;
-    const invValue = bsRound(products.reduce((m, pr) => m + (pr.qty || 0) * avgPriceOf(pr), 0) - vanGoods);
-    const suppDebts = bsRound(suppliers.reduce((m, s) => m + Math.max(s.currentBalance || 0, 0), 0));
+    const invAcc = bsAccByRole(["1.1.4"], ["المخزون"]);
+    const invValue = invAcc ? bsLedgerValue(invAcc) : bsRound(products.reduce((m, pr) => m + (pr.qty || 0) * avgPriceOf(pr), 0) - vanGoods);
+    const suppAcc = bsAccByRole(["2.1.1"], ["مستحقات الموردين"]);
+    const suppDebts = suppAcc ? bsLedgerValue(suppAcc) : bsRound(suppliers.reduce((m, s) => m + Math.max(s.currentBalance || 0, 0), 0));
     // 🧾 بناء 223: حساب إجمالي أوراق القبض (شيكات العملاء المعلقة) وأوراق الدفع (شيكات الموردين المعلقة)
     const kChecks = bsRound(checksPendingTotalOf(null, "customer"));
     const suppChecks = bsRound(checksPendingTotalOf(null, "supplier"));
@@ -24509,7 +24643,8 @@ id: nextVoucherId(),
     const bsTypeTotal = (t) => bsRound(accounts
       .filter((a) => a && a.isActive !== false && a.type === t && !bsHasChild(a))
       .reduce((m, a) => m + bsLedgerValue(a), 0));
-    const profits = bsRound(bsTypeTotal("revenue") - bsTypeTotal("expense"));
+    // 🆕 بناء 313: أرباح الدورة من نفس دالة الربح المستخدمة في اللوحة (القيود + الدليل).
+    const profits = profitFromLedger(null);
     // 🆕 مهمة 98: سجل الأصول الثابتة لو فيه بيانات هو المرجع لقسميه؛ ولو فاضي يرجع لحسابات الدليل (سلوك 97)
     const faFix = faBalanceRows("noncurrent");
     const faInt = faBalanceRows("intangible");
@@ -25000,10 +25135,10 @@ id: nextVoucherId(),
     });
     return m;
   }
-  // الرصيد الجاري بعلامة المدين — نفس رقم «كشف حساب الحسابات» بالحرف (openingBalance)،
+  // 🆕 بناء 313: الرصيد الجاري = الافتتاحي الثابت + القيود (نفس رقم «كشف حساب الحسابات»)،
   // «وحتى نهاية الفترة» بخصم حركة القيود اللي بعد التاريخ (نفس ما بيعمله الكشف).
   function ledgerBalAsOf(a, afterMap) {
-    const cur = Number(a.openingBalance) || 0;
+    const cur = accountCurrent(a);
     const after = (afterMap && afterMap[Number(a.id)]) || 0;
     return bsRound(cur - after);
   }
@@ -29578,6 +29713,8 @@ const pwEye = document.getElementById("btnShowPass");
         if (journalPusher.state.dirty.size || journalPusher.state.removed.size) journalQueuePush(100);
       }
     } catch (e) { }
+    // 🆕 بناء 313: القيود نزلت ⇒ كاش الأرصدة يتعاد من الافتتاحي + القيود قبل التحذيرات.
+    try { recomputeAccountBalances(); } catch (e) { }
     try { auditAccountTreeWarnings(); } catch (e) { }
     try { auditLedgerBalanceWarnings(); } catch (e) { }
     rowPushersMarkChanged(changed);
