@@ -2120,7 +2120,7 @@
   function accountSyncSig(a) {
     return [
       String(a.code || ""), String(a.nameAr || ""), String(a.type || ""),
-      Number(a.parentId) || 0, round2(Number(a.openingBalance) || 0),
+      Number(a.parentId) || 0, 0,
       round2(Number(a.balance) || 0), a.isActive !== false ? 1 : 0
     ].join("\u0001");
   }
@@ -20833,25 +20833,30 @@ id: nextVoucherId(),
   function accountTypeName(t) {
     return t === "group" ? "مجموعة" : t === "asset" ? "أصل" : t === "liability" ? "التزام" : t === "equity" ? "حقوق ملكية" : t === "revenue" ? "إيراد" : "مصروف";
   }
-  /* ===== 🆕 بناء 313: OPENING_IMMUTABLE_START =====
-     الافتتاحي (openingBalance) بقى ثابت زي ما المالك قرر. الرصيد الجاري = الافتتاحي + صافي القيود.
-     مفيش دالة في البلوك ده (ولا أي دالة تانية) تكتب على openingBalance. */
-  function accountOpening(a) {
-    return round2(Number(a && a.openingBalance) || 0);
-  }
-  function accountJournalNet(a) {
+  /* ===== 🆕 بند #23: مصدر واحد للأرقام — القيود فقط =====
+     الرصيد = ∑(مدين − دائن) من سطور القيود. الافتتاحي بقى قيد مرئي (BAL:OPEN:*)
+     جوه نفس الدفتر، فمفيش خانة افتتاحي ولا رصيد مخزّن بيتقرأ من أي شاشة. */
+  function journalBalance(a) {
     if (!a) return 0;
+    const id = Number(a.id);
     let net = 0;
     (journalEntries || []).forEach((j) => {
       ((j && j.lines) || []).forEach((l) => {
-        if (Number(l && l.accountId) === Number(a.id)) net += (Number(l.debit) || 0) - (Number(l.credit) || 0);
+        if (Number(l && l.accountId) === id) net += (Number(l && l.debit) || 0) - (Number(l && l.credit) || 0);
       });
     });
     return round2(net);
   }
-  function accountCurrent(a) {
-    return round2(accountOpening(a) + accountJournalNet(a));
+  function journalBalanceGroup(acc) {
+    const members = typeof acsGroupAccounts === "function" ? acsGroupAccounts(acc) : [acc];
+    return round2((members || []).reduce((m, a) => m + journalBalance(a), 0));
   }
+  function accountOpening(a) {
+    // الافتتاحي لم يعد قيمة مخزّنة؛ أثبتناه كقيد BAL:OPEN في الدفتر.
+    return 0;
+  }
+  function accountJournalNet(a) { return journalBalance(a); }
+  function accountCurrent(a) { return journalBalance(a); }
   function recomputeAccountBalances() {
     (accounts || []).forEach((a) => { if (a) a.balance = accountCurrent(a); });
   }
@@ -20921,7 +20926,7 @@ id: nextVoucherId(),
           '<td>' + esc(a.nameAr) + '</td>' +
           '<td>' + typeName + '</td>' +
           '<td>' + esc(parent ? parent.nameAr : "—") + '</td>' +
-          '<td class="' + signClass + '">' + fmt(a.openingBalance || 0) + signText + '</td>' +
+          '<td class="' + signClass + '">' + fmt(accountOpening(a)) + signText + '</td>' +
           '<td>' + (a.isActive ? "نشط 🟢" : "غير نشط 🔴") + '</td>';
         tr.dataset.aid = a.id;
         tr.addEventListener("dblclick", () => openAccountDialog(a));
@@ -20944,7 +20949,9 @@ id: nextVoucherId(),
       sel.appendChild(opt);
     });
     sel.value = a ? String(a.parentId || 0) : "0";
-    $("#aOpening").value = a ? moneyStr(a.openingBalance || 0) : "0";
+    // 🆕 بند #23: الافتتاحي قيد مرئي في الدفتر — خانة الإدخال مقفولة وما بتكتبش في الدليل.
+    $("#aOpening").value = "0";
+    if ($("#aOpening") && "disabled" in $("#aOpening")) $("#aOpening").disabled = true;
     $("#aActive").value = a ? (a.isActive ? "1" : "0") : "1";
     showModal("mAccount");
     $("#aName").focus();
@@ -20957,7 +20964,10 @@ id: nextVoucherId(),
       return;
     }
     let type = $("#aType").value;
-    const opening = moneyVal("#aOpening") || 0;
+    // 🆕 بند #23: الافتتاحي ما يتكتبش من شاشة الحسابات — أي قيمة محاولة تُسجّل بهدوء وتُهمَل.
+    const typedOpening = moneyVal("#aOpening") || 0;
+    if (typedOpening !== 0) quietGuardWarn("opening:blocked", "محاولة إدخال رصيد افتتاحي من شاشة الحسابات اتنفت — الافتتاحي قيد مرئي BAL:OPEN فقط.");
+    const opening = 0;
     const code = $("#aCode").value.trim() || nextAccountCode();
     // 🛡 منع تكرار الكود: رسالة ظاهرة ووقف للحفظ (مش تمرير صامت)
     const codeOwner = accounts.find((x) => x && x.id !== editingAccountId && String(x.code).trim() === code);
@@ -20998,7 +21008,7 @@ id: nextVoucherId(),
       a.nameAr = name;
       a.type = type;
       a.parentId = parentId;
-      a.openingBalance = opening;
+      /* بند #23: ما بنلمسش openingBalance المخزّن هنا (كان بيصفّره صامتًا) — الافتتاحي بيتنقل بقيد BAL:OPEN مرئي بس. */
       a.isActive = $("#aActive").value === "1";
       saveAccounts();
       toast("تم حفظ التعديلات بنجاح.", "success");
@@ -24952,13 +24962,13 @@ id: nextVoucherId(),
           });
         });
       });
-    // الجاري (openingBalance) = بعد كل القيود، فالافتتاحي = الجاري − محصل القيود لكل حساب
-    const net = rows.reduce((m, r) => m + r.debit - r.credit, 0);
-    const current = acsGroupAccounts(acc).reduce((m, a) => m + (Number(a.openingBalance) || 0), 0);
-    let run = Math.round((current - net) * 100) / 100;
-    const opening = run;
+    // 🆕 بند #23: الكشف كله من القيود — الافتتاحي قيد مرئي (BAL:OPEN) ظاهر ضمن السطور،
+    // ومفيش اشتقاق عكسي من خانة مخزّنة. أول سطر يبدأ من صفر ويشيّد الرصيد سطر بسطر.
+    const current = journalBalanceGroup(acc);
+    let run = 0;
+    const opening = 0;
     rows.forEach((r) => { run = Math.round((run + r.debit - r.credit) * 100) / 100; r.balance = run; });
-    return { acc: acc, rows: rows, opening: opening, current: Math.round(current * 100) / 100, members: ids.length };
+    return { acc: acc, rows: rows, opening: opening, current: current, members: ids.length };
   }
   // نفس منطق مهمة 96: سطور الفترة + «رصيد مرحّل» قبل أول حركة لو فيه ما قبل البداية
   function acsVisibleRows(led) {
@@ -24996,7 +25006,7 @@ id: nextVoucherId(),
       const kids = acsChildCount(a);
       op.value = String(a.code);
       op.textContent = a.code + " — " + (a.nameAr || "") + (kids ? "  (📂 " + kids + " فرع)" : "") +
-        "  |  الجاري " + fmt(Number(a.openingBalance) || 0);
+        "  |  الجاري " + fmt(journalBalance(a));
       if (String(a.code) === String(keep)) op.selected = true;
       sel.appendChild(op);
     });
@@ -25316,6 +25326,22 @@ id: nextVoucherId(),
       (j.lines || []).forEach((l) => { d += Number(l.debit) || 0; c += Number(l.credit) || 0; });
     });
     return { debit: bsRound(d), credit: bsRound(c) };
+  }
+  /* 🆕 بند #23: «متوازن ✓» معناها إن كل حساب على حدة رصيده = صافي قيوده، مش بس إجمالي مدين = دائن.
+     أي عدم مطابقة يتسجّل بهدوء في console + audit_logs عشان يتشاف بعدين (من غير إصلاح صامت). */
+  function ledgerAccountBalanced(p, rows) {
+    if (p && (p.from || p.to)) return true; // الرصيد هنا «حتى نهاية الفترة» مش الرصيد الكامل
+    const bad = (rows || []).filter((r) => !r.party).filter((r) => {
+      const full = ledgerGroup(r.a).reduce((m, x) => m + journalBalance(x), 0);
+      return Math.abs(bsRound(r.bal) - bsRound(full)) > 0.005;
+    });
+    if (bad.length) {
+      try {
+        quietGuardWarn("ledger:per-account", "حسابات رصيدها مش مطابق لصافي قيودها: " +
+          bad.slice(0, 5).map((r) => r.a.code).join(", "));
+      } catch (e) { }
+    }
+    return bad.length === 0;
   }
   function ledgerPeriodLabel(kind) {
     const p = ledgerPeriodOf(kind);

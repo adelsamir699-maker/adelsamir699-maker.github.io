@@ -3995,6 +3995,8 @@
         </a>
       </p>
 
+      <p class="login-sub screen-only" style="margin:6px 0 10px"><a id="loginSiteLink" href="https://adelsamir1942-debug.github.io/mzan-page/" target="_blank" rel="noopener" style="display:inline-block;padding:5px 12px;border:1px solid #3b82f6;border-radius:8px;color:#93c5fd;font-size:13px;font-weight:700;text-decoration:none">🌐 موقع البرنامج</a> <button type="button" id="loginShareBtn" style="padding:5px 12px;border:1px solid #25D366;border-radius:8px;background:transparent;color:#86efac;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">📤 مشاركة البرنامج</button></p>
+
       <button type="button" id="btnInstallApp" class="btn install-app full">⬇️ تنزيل أيقونة البرنامج على الجهاز</button>
       <div id="installHint" class="login-msg" hidden></div>
 
@@ -4148,5 +4150,24 @@
       window.addEventListener("unhandledrejection", function (e) { show(e.reason); });
     })();
   </script>
+<script>
+(function(){
+  var SHARE_URL="https://adelsamir699-maker.github.io/";
+  var MSG="برنامج ميزان للمحاسبة والمخازن والكاشير للمحلات: "+SHARE_URL;
+  function init(){
+    var b=document.getElementById("loginShareBtn"); if(!b||b.__bound) return; b.__bound=1;
+    b.addEventListener("click",function(){
+      var w=null;
+      try{ w=window.open("https://wa.me/?text="+encodeURIComponent(MSG),"_blank","noopener"); }catch(e){}
+      try{
+        if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(SHARE_URL).catch(function(){}); }
+        else{ var t=document.createElement("textarea"); t.value=SHARE_URL; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+      }catch(e){}
+      var old=b.textContent; b.textContent="✅ تم نسخ الرابط"; setTimeout(function(){ b.textContent=old; },2500);
+    });
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",init); else init();
+})();
+</script>
 </body>
 </html>
