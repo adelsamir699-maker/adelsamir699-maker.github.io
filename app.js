@@ -15692,7 +15692,22 @@ id: nextVoucherId(),
     // 🆕 بناء 149 (سطر ٣): المرتجع يترحّل بقيد عكسي — نفس أطراف فاتورته ونسبة ضريبتها بالحرف
     postReturnJournal(isSales ? "sale" : "purchase", rec, inv, tr);
     // 🔧 بناء 259 (بند #16): مرتجع البيع يرجّع تكلفة البضاعة للمخزون (عكس قيد التكلفة)
-    if (isSales) { try { postCogsReturnJournal(rec); } catch (e) { } }
+    if (isSales) {
+      /* E9d: تشخيص مرئي — قبل كده أي فشل هنا كان بيتبلع بصمت. */
+      try {
+        const __cj = postCogsReturnJournal(rec);
+        if (!__cj) {
+          const __why = { key: cogsReturnKeyOf(rec && rec.id), exists: !!cogsJrnOf(cogsReturnKeyOf(rec && rec.id)), amt: cogsReturnAmountOf(rec),
+            retItemCosts: (rec.items || []).map((x) => x && x.costTotal), invItemCosts: ((inv && inv.items) || []).map((x) => x && [x.id, x.productId, x.qty, x.costTotal]),
+            costAcc: !!cogsAcc(), stockAcc: !!stockAcc() };
+          try { console.warn("COGS-RET null", JSON.stringify(__why)); } catch (e2) { }
+          try { addActivity("تكلفة مرتجع", "ما اترحّلش عكس التكلفة للمرتجع " + String(rec.returnNumber || rec.id) + " — " + JSON.stringify(__why)); } catch (e3) { }
+        }
+      } catch (e) {
+        try { console.warn("COGS-RET threw", String(e && e.stack || e)); } catch (e2) { }
+        try { addActivity("تكلفة مرتجع", "فشل ترحيل عكس التكلفة: " + String(e && e.message || e)); } catch (e3) { }
+      }
+    }
     // 🆕 بناء 208: مرتجع المشتريات بيخرّج كمية من المخزن ⇒ بتنقص من كمية ما قبل آخر شراء
     if (!isSales) consumeAvgForItems(items);
 
@@ -22404,6 +22419,14 @@ id: nextVoucherId(),
     const srcCost = Number(src && src.costTotal);
     if (srcQty > 0 && src && src.costTotal != null && Number.isFinite(srcCost)) {
       return round2(srcCost * q / srcQty);
+    }
+    /* E9c: لقطة التكلفة على سطر الفاتورة ضاعت (null) رغم إن قيد التكلفة CG اتسجّل وقت البيع.
+       القيد هو الحقيقة المسجّلة، فنرجع له — بس لما الفاتورة سطر واحد (التقسيم بالكمية وقتها دقيق، مش تخمين).
+       فاتورة متعددة السطور ما بنقسّمش قيدها: بنرجع صفر ومعاه تنبيه ظاهر في سجل النشاط (E9d). */
+    if (srcQty > 0 && src && src.costTotal == null && (inv.items || []).length === 1) {
+      const cg = cogsJrnOf(cogsKeyOf(inv));
+      const cgAmt = cg ? Number(cg.debit) : 0;
+      if (cgAmt > 0 && Number.isFinite(cgAmt)) return round2(cgAmt * q / srcQty);
     }
     return 0;   // مفيش لقطة تكلفة ⇒ ما بنخمّنش (نفس قاعدة الفاتورة)
   }
