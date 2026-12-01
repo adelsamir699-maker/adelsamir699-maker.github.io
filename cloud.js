@@ -1124,13 +1124,17 @@
   }
   function existingJournalRef(client, row) {
     if (!row || !row.ref_id) return Promise.resolve(null);
-    return orgScoped(client.from("journal_entries"))
-      .select("id, local_id, ref_id")
-      .eq("ref_id", row.ref_id)
-      .order("local_id", { ascending: true })
-      .limit(1)
-      .then(function (r) { return (r && r.data && r.data[0]) || null; })
-      .catch(function () { return null; });
+    /* E7: orgScoped بياخد builder الفلترة اللي بيرجّعه select/delete، مش builder الاستعلام
+       اللي بيرجّعه from — `.eq` مش موجود على التاني، فكان بيرمي TypeError قبل أي قراءة.
+       والحاوية دي بتخلّي أي فشل في بناء الاستعلام يرجع null (تعارض بلا سطور) بدل ما يوقف الرفعة. */
+    try {
+      return orgScoped(client.from("journal_entries").select("id, local_id, ref_id"))
+        .eq("ref_id", row.ref_id)
+        .order("local_id", { ascending: true })
+        .limit(1)
+        .then(function (r) { return (r && r.data && r.data[0]) || null; })
+        .catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
   }
 
   function upsertRowsSmart(client, table, rows) {
@@ -1191,6 +1195,63 @@
       pushFailedMark(reportName, mapLid ? mapLid(r.local_id) : r.local_id);
     });
   }
+  /* build 319: duplicate-journal drop. A journal row rejected for a duplicate document key is dropped ONLY when the
+     cloud's existing entry has exactly the same set of lines (account, debit, credit). Otherwise both are kept
+     (the local one stays pending, nothing deleted) and the conflict is logged. Its lines are never pushed under
+     the older entry's id. */
+  function jrnLinesSig(list) {
+    return (list || []).map(function (l) {
+      return String(l.account_id == null ? "" : l.account_id) + "|" +
+        (Math.round(Number(l.debit || 0) * 100) / 100).toFixed(2) + "|" +
+        (Math.round(Number(l.credit || 0) * 100) / 100).toFixed(2);
+    }).sort().join(";");
+  }
+  W.onJournalDup = W.onJournalDup || function () { };
+  function resolveJournalDup(client, dupRow, reportName, mapLid) {
+    var lid = Number(dupRow.local_id);
+    var failMark = function () { pushFailedMark(reportName, mapLid ? mapLid(lid) : lid); return []; };
+    /* E2: التعارض لازم يوصل للتطبيق حتى لو تعذّرت قراءة القيد السحابي — قبل كده
+       كان بيرجع «فشل صامت» بلا أي أثر، والقيد يفضل معلّق بلا علامة. */
+    var reportConflict = function (oldLocalId, lines) {
+      var info = {
+        kind: "conflict", localId: lid, oldLocalId: Number(oldLocalId) || 0,
+        refId: String(dupRow.ref_id || ""),
+        cloudLines: (lines || []).slice(0, 40).map(function (l) {
+          return { debit: Number(l && l.debit) || 0, credit: Number(l && l.credit) || 0 };
+        })
+      };
+      try {
+        W.journalRefAudit("jrndup:conflict:" + info.refId,
+          "قيد مرفوض بمفتاح مستند مكرر: ref_id «" + info.refId + "»، local_id " + lid +
+          (info.oldLocalId ? " مقابل " + info.oldLocalId : " (تعذّرت قراءة القيد السحابي)") + ".");
+      } catch (ae) { }
+      try { W.onJournalDup(info); } catch (he) { }
+    };
+    return existingJournalRef(client, dupRow).then(function (old) {
+      if (!old) { reportConflict(0, []); return failMark(); }
+      return orgScoped(client.from("journal_lines").select("account_id, debit, credit")).eq("entry_id", old.id).then(function (res) {
+        if (!res || res.error) { reportConflict(Number(old.local_id), []); return failMark(); }
+        var en = ((META.journal_entries.local && META.journal_entries.local()) || []).filter(function (x) { return x && Number(x.id) === lid; })[0];
+        var mine = en ? (META.journal_entries.itemToCloud(en) || []) : [];
+        var same = !!(res.data && res.data.length && mine.length && jrnLinesSig(res.data) === jrnLinesSig(mine));
+        var info = {
+          kind: same ? "same" : "conflict", localId: lid, oldLocalId: Number(old.local_id),
+          refId: String(dupRow.ref_id || ""),
+          cloudLines: (res.data || []).slice(0, 40).map(function (l) {
+            return { debit: Number(l && l.debit) || 0, credit: Number(l && l.credit) || 0 };
+          })
+        };
+        try {
+          W.journalRefAudit("jrndup:" + info.kind + ":" + info.refId,
+            (same ? "قيد مكرر مطابق تمامًا اتشال محليًا: " : "قيد بنفس مفتاح المستند لكن بسطور مختلفة — اتحفظ محليًا ومارفعش: ") +
+            "ref_id «" + info.refId + "»، local_id " + lid + " مقابل " + info.oldLocalId + ".");
+        } catch (ae) { }
+        try { W.onJournalDup(info); } catch (he) { }
+        if (!same) return failMark();
+        return [];
+      });
+    });
+  }
   function upsertChunkResilient(client, table, rows, reportName, mapLid) {
     return upsertRowsSmart(client, table, rows).then(function (saved) {
       saved = saved || [];
@@ -1203,20 +1264,8 @@
       /* 🛡 دفعة 317/dup: مفتاح مستند مكرر على السحابة ⇒ القيد «اتخطى» بس ما يفضلش
          معلّق للأبد. بنربط الـ local_id بالصف الموجود (الأقدم) ونسجّل التخطي
          في audit_logs + console عشان يتشاف بعدين. */
-      if (dupRefError(e) && rows.length === 1) {
-        var dupRow = rows[0];
-        return existingJournalRef(client, dupRow).then(function (old) {
-          if (!old) {
-            pushFailedMark(reportName, mapLid && dupRow ? mapLid(dupRow.local_id) : (dupRow ? dupRow.local_id : 0));
-            return [];
-          }
-          try {
-            W.journalRefAudit("jrndup:skip:" + String(dupRow.ref_id),
-              "اتخطى رفع قيد مكرر: ref_id «" + dupRow.ref_id + "»، local_id " + dupRow.local_id +
-              " — موجود فعلًا بـ local_id " + old.local_id + " (احتفظنا بالأقدم).");
-          } catch (ae) { }
-          return [{ id: old.id, local_id: dupRow.local_id }];
-        });
+      if (dupRefError(e) && rows.length === 1 && table === "journal_entries") {
+        return resolveJournalDup(client, rows[0], reportName, mapLid);
       }
       if (rows.length <= 1) {
         var one = rows[0];
@@ -2260,6 +2309,7 @@
     META: META,
     // 🛡 دفعة 317/dup: app.js يوصّل تسجيل التخطي لقناة الحمايات الهادئة.
     setJournalRefAudit: function (fn) { if (typeof fn === "function") W.journalRefAudit = fn; },
+    setJournalDupHandler: function (fn) { if (typeof fn === "function") W.onJournalDup = fn; },
     needsSeed: function () {
       return Object.keys(W.pendingLocalIds || {}).length > 0;
     }

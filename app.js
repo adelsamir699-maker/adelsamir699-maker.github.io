@@ -111,7 +111,7 @@
 
   // 🆕 ترقية ٥٢: ضريبة القيمة المضافة — مفتاحان ونسبتان مستقلان (مبيعات/مشتريات).
   //     لا يوجد أي تثبيت لـ14% في الكود: كل القيم تيجي من ضبط المؤسسة (أو صفر لحد ما تُضبط).
-  const TAX = { enabled: true, rate: 0, buyEnabled: false, rateBuy: 0 };
+  const TAX = { enabled: false, rate: 0, buyEnabled: false, rateBuy: 0 }; /* build 318: new-company default = VAT off */
   function getTaxPercent() {
     return Math.round((TAX.rate || 0) * 100);
   }
@@ -611,7 +611,16 @@
       journalSyncInit();
       rowPushersInit();
     } finally { A.cleaning = false; }
-    if (opts && opts.dropOutbox) outboxDrop();
+    if (opts && opts.dropOutbox) {
+      outboxDrop();
+      /* E3: التفريغ الكامل بيمسح سجل القيود المعلّقة كمان — وإلا تفضل تذاكر لشركة اتصفّرت */
+      try {
+        Object.keys(localStorage).forEach(function (k) {
+          if (k.indexOf("mizan_jrn_hold:") === 0) localStorage.removeItem(k);
+        });
+        jrnHoldSave({});
+      } catch (e) { }
+    }
   }
 
   /* ================== الحالة ================== */  let customers = [];
@@ -830,6 +839,7 @@
   function lazyRelease(key) { delete lazyWaitingScreens[key]; }
   const JRN_WAIT_TEXT = "⏳ قيودك لسه بتنزل من السحابة… هتظهر هنا نفسها لحظة ما توصل.";
   function mizanOnLazyReady() {
+    try { jrnSameDrain(); } catch (e) { }
     const keys = Object.keys(lazyWaitingScreens);
     lazyWaitingScreens = {};
     if (!keys.length) return;
@@ -2106,9 +2116,10 @@
     window.addEventListener("online", function () {
       if (productsDirty.size || productsRemoved.size) productsQueuePush(100);
       if (accountsDirty.size || accountsRemoved.size) accountsQueuePush(100);
-      if (salesPusher.state.dirty.size || salesPusher.state.removed.size) salesQueuePush(100);
-      if (journalPusher.state.dirty.size || journalPusher.state.removed.size) journalQueuePush(100);
-      rowPushersQueueIfDirty(100);
+      /* E2: رجوع الشبكة = رفعة فورية لكل طابور فيه معلّق (بيتجاوز الـbackoff المضروب) */
+      ALL_ROW_PUSHERS.forEach(function (p) {
+        try { if (p.state.dirty.size || p.state.removed.size) p.pushNow(); } catch (e) { }
+      });
       // 🧱 بناء 241: النت رجع ⇒ (١) أي رفعة مستنية على القرص ترجع للطابور (restoreOutbox جوّه healUnsynced)
       //    و(٢) نقارن اللي على الجهاز باللي فعليًا على السحابة، فالناقص يتعلّم dirty ويترفع.
       //    force=true: النت جديد فالسقف الزمني (HEAL_MS) مالوش معنى هنا — دي أول فرصة مقارنة.
@@ -2572,7 +2583,7 @@
   /* يرجّع «كام صف كان معلّقًا على القرص ورجع للطابور» — وده اللي بيرجع فواتير الموبايل
      اللي ضاعت من builds قبل كده، لأن البصمة الجديدة وحدها كانت بتعتبرها مرفوعة.
      🧱 بناء 243: الصف اللي اتحفظ بجسمه بيرجع للقائمة نفسها (مش رقم بلا صف). */
-  function outboxRestore(name, dirty, removed, snap, listFn) {
+  function outboxRestore(name, dirty, removed, snap, listFn, skipFn) {
     if (A.cleaning) return 0;                    // ممنوع ترجيع صفوف في نص تفريغ الجداول
     const all = outboxAll(); if (!all) return 0;
     const o = all[name]; if (!o) return 0;
@@ -2585,6 +2596,8 @@
       (o.i || []).forEach(function (raw) {
         const id = Number(raw);
         if (!(id > 0)) return;
+        /* E6: صف مستبعد/معلّق ممنوع يرجع من القرص — التابوت أو الحجز هو المرجع، مش الطابور القديم */
+        try { if (skipFn && skipFn(id, p[id])) return; } catch (e) { }
         if (!byId[id] && p[id] && typeof p[id] === "object") {
           try {
             if (outboxInsertLocal(name, p[id])) {
@@ -2598,6 +2611,7 @@
       });
       (o.r || []).forEach(function (raw) {
         const id = Number(raw);
+        try { if (id > 0 && skipFn && skipFn(id)) return; } catch (e) { }
         if (id > 0 && !byId[id]) {
           if (snap && !snap.has(id)) snap.set(id, "~outbox");   // عشان trackChanges ما يعتبروش صنفًا جديدًا
           if (!removed.has(id)) { removed.add(id); n++; }
@@ -2608,6 +2622,26 @@
   }
   /* 🧱 بناء 243: «اللي فشل فعلًا بس» من رد السحابة — بدل ما الصف السليم يفضل
      معلّق للأبد بسبب صف واحد بايظ حاجز الجدول كله. null = فشل شامل ⇒ الكل يرجع. */
+  /* E6: مسح صف من الطابور الدائم بجسمه — بيستخدمه الاستبعاد. */
+  function outboxPurge(name, ids) {
+    if (A.cleaning) return 0;
+    const k = outboxKey(); if (!k) return 0;
+    const want = new Set((ids || []).map(Number).filter(function (n) { return n > 0; }));
+    if (!want.size) return 0;
+    try {
+      const all = outboxAll() || {};
+      const o = all[name]; if (!o) return 0;
+      const beforeI = Array.isArray(o.i) ? o.i.length : 0;
+      const beforeR = Array.isArray(o.r) ? o.r.length : 0;
+      o.i = (Array.isArray(o.i) ? o.i : []).filter(function (x) { return !want.has(Number(x)); });
+      o.r = (Array.isArray(o.r) ? o.r : []).filter(function (x) { return !want.has(Number(x)); });
+      let n = (beforeI - o.i.length) + (beforeR - o.r.length);
+      if (o.p && typeof o.p === "object") want.forEach(function (id) { if (o.p[id] != null) { delete o.p[id]; n++; } });
+      if (!o.i.length && !o.r.length) delete all[name]; else all[name] = o;
+      localStorage.setItem(k, JSON.stringify(all));
+      return n;
+    } catch (e) { return 0; }
+  }
   function pushFailedIds(name) {
     try {
       const w = window.CLOUD && window.CLOUD.state;
@@ -2655,6 +2689,7 @@
   }
   function syncedAdd(name, ids) {
     const list = Array.isArray(ids) ? ids : [];
+    if (name === "journal_entries") { try { jrnAckedNote(list); } catch (e) { } }
     if (!list.length) return;
     const all = syncedAll(); if (!all) return;
     const arr = Array.isArray(all[name]) ? all[name] : [];
@@ -2687,11 +2722,28 @@
     return n;
   }
 
-  function makeRowPusher(name, listFn, sigFn) {
+  function makeRowPusher(name, listFn, sigFn, skipFn) {
     const st = {
       snap: null, dirty: new Set(), removed: new Set(), timer: null,
       busy: false, queued: false, gen: 0, waiters: [], fails: 0
     };
+    /* E6: كل كتابة على القرص بتمرق من هنا — الصف المعلّق/المستبعد ممنوع يتكتب في الطابور،
+       وإلا الطابور نفسه بيرجّعه في أول إقلاع (ده اللي كان بيولّد رشقة محاولات 409). */
+    function liveSet(set) {
+      const out = new Set();
+      (set || new Set()).forEach(function (id) {
+        try { if (skipFn && skipFn(Number(id))) return; } catch (e) { }
+        out.add(Number(id));
+      });
+      return out;
+    }
+    function saveOutbox() { try { outboxSave(name, liveSet(st.dirty), liveSet(st.removed)); } catch (e) { } }
+    function dropSkipped() {
+      let n = 0;
+      Array.from(st.dirty).forEach(function (id) { try { if (skipFn && skipFn(Number(id))) { st.dirty.delete(id); n++; } } catch (e) { } });
+      Array.from(st.removed).forEach(function (id) { try { if (skipFn && skipFn(Number(id))) { st.removed.delete(id); n++; } } catch (e) { } });
+      return n;
+    }
     function init() {
       st.gen++;
       if (st.timer) { clearTimeout(st.timer); st.timer = null; }
@@ -2706,14 +2758,15 @@
       });
       /* 🧱 بناء 241: الطابور مكانش بيرجع من القرص — فكل إقلاع كان بيمسح «اللي ما وصلش»
          ويعدّي المحلي كله مرفوع. من هنا المعلّق على القرص يرجع أول ما البصمة تتاخد. */
-      const back = outboxRestore(name, st.dirty, st.removed, st.snap, listFn);
-      outboxSave(name, st.dirty, st.removed);
+      const back = outboxRestore(name, st.dirty, st.removed, st.snap, listFn, skipFn);
+      dropSkipped();
+      saveOutbox();
       if (back && (st.dirty.size || st.removed.size)) queue(50);
     }
     function markAllDirty() {
-      (listFn() || []).forEach(function (r) { if (r && r.id != null) st.dirty.add(Number(r.id)); });
+      (listFn() || []).forEach(function (r) { if (r && r.id != null && !(skipFn && skipFn(Number(r.id)))) st.dirty.add(Number(r.id)); });
       st.removed = new Set();
-      outboxSave(name, st.dirty, st.removed);
+      saveOutbox();
     }
     function trackChanges() {
       const now = new Map();
@@ -2725,6 +2778,7 @@
         if (now.has(id)) { st.removed.delete(id); st.dirty.add(id); }
       });
       now.forEach(function (sig, id) {
+        if (skipFn && skipFn(id)) return;
         if (!st.snap.has(id) || st.snap.get(id) !== sig) st.dirty.add(id);
       });
       // 🧹 صنف انحذف من القائمة المحلية ولم يُرفع للسحابة فعلًا قط (مالوش صورة في st.snap)
@@ -2738,7 +2792,7 @@
       });
       /* 🧱 بناء 241: كل تغيير محلي بيتسجّل على القرص فورًا — لأن الموبايل بيتقفل
          والمؤقّت (setTimeout) ما كانش لسه ضرب، فالطابور كان بيروح مع الذاكرة. */
-      outboxSave(name, st.dirty, st.removed);
+      saveOutbox();
     }
     /* 🧱 بناء 245: «إعادة تأسيس البصمة» بعد أي سحب من السحابة.
        العلة: البصمة بتتاخد قبل السحب، فلما صفوف السحابة تندمج في الذاكرة بتظهر
@@ -2756,7 +2810,14 @@
     function queue(delay) {
       const p = new Promise(function (resolve) { st.waiters.push(resolve); });
       if (st.busy) { st.queued = true; return p; }
-      if (st.timer) return p;
+      const d = (delay == null ? 0 : Number(delay) || 0);
+      /* E2: طلب أسرع من المؤقّت المضروب (مثلاً «النت رجع») لازم يقدّم الموعد —
+         قبل كده كان بيرجع فورًا والمؤقّت القديم (لحد 120 ثانية) بيفضل هو الحاكم. */
+      if (st.timer) {
+        if (Date.now() + d + 25 >= st.timerDue) return p;
+        clearTimeout(st.timer); st.timer = null;
+      }
+      st.timerDue = Date.now() + d;
       st.timer = setTimeout(function () {
         st.timer = null;
         const waiters = st.waiters;
@@ -2770,9 +2831,14 @@
     function flush() {
       if (st.busy) { st.queued = true; return Promise.resolve(false); }
       if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
+        /* E2: الخروج من غير جدولة كان بيسيب بقايا في الطابور بلا أي محاولة تانية.
+           هنا نعيد الجدولة (كل 15 ثانية) — والشرط inCompanySession يمنع اللف بره شركة. */
+        try {
+          if (inCompanySession() && (st.dirty.size || st.removed.size) && !st.timer) queue(15000);
+        } catch (e) { }
         return Promise.resolve(false);
       }
-      const ids = Array.from(st.dirty);
+      const ids = Array.from(st.dirty).filter(function (id) { return !(skipFn && skipFn(id)); });
       const removed = Array.from(st.removed);
       if (!ids.length && !removed.length) return Promise.resolve(true);
       const list = listFn() || [];
@@ -2784,7 +2850,7 @@
       const gen = st.gen;
       /* 🧱 بناء 241: الطابور بيتكتب على القرص **قبل** ما يتفرّغ — فاللي هو «في اليد»
          دلوقتي يفضل مطلوب رفعه لو الصفحة اتقفلت في نص الرفعة (الموبايل). */
-      outboxSave(name, st.dirty, st.removed);
+      saveOutbox();
       st.dirty.clear();
       st.removed.clear();
       st.busy = true;
@@ -2819,7 +2885,7 @@
               const n = Number(id);
               if (failedSet.has(n)) {
                 const stillThere = nowList.some(function (x) { return x && Number(x.id) === n; });
-                if (stillThere) st.dirty.add(id); else st.removed.add(id);
+                if (skipFn && skipFn(Number(id))) return; if (stillThere) st.dirty.add(id); else st.removed.add(id);
                 return;
               }
               const sig = sentSigs.get(n);
@@ -2835,19 +2901,19 @@
           } else {
             ids.forEach(function (id) {
               const stillThere = nowList.some(function (x) { return x && Number(x.id) === Number(id); });
-              if (stillThere) st.dirty.add(id); else st.removed.add(id);
+              if (skipFn && skipFn(Number(id))) return; if (stillThere) st.dirty.add(id); else st.removed.add(id);
             });
-            removed.forEach(function (id) { st.removed.add(id); });
+            removed.forEach(function (id) { try { if (skipFn && skipFn(Number(id))) return; } catch (e) { } st.removed.add(id); });
             if (ids.length || removed.length) st.fails++;
           }
         }
         /* 🧱 بناء 241: القرص بيتحدّث أول، وبعدين أي بقايا — ناجحة كانت أو فاشلة —
            ليها محاولة جاية مضمونة. القديم كان فيه فرع ميت: «في طابور + الرفعة فشلت»
            ما بيسّتش أي queue جديد، فالصفوف كانت بتفضل متسخة وحية في الذاكرة لسرمد. */
-        outboxSave(name, st.dirty, st.removed);
+        saveOutbox();
         const residue = !!(st.dirty.size || st.removed.size);
         if (gen === st.gen && residue) {
-          queue(ok ? 50 : Math.min(120000, 2000 * Math.pow(2, Math.min(6, st.fails))));
+          queue(ok ? 50 : Math.min(30000, 2000 * Math.pow(2, Math.min(6, st.fails))));   /* E2: سقف 30 ثانية */
         } else if (gen !== st.gen && residue) {
           queue(50);
         } else if (queued) {
@@ -2891,6 +2957,7 @@
             const id = Number(r.id);
             if (have[id]) { present.push(id); return; }
             if (syncSet.has(id)) { ghosts.push(id); return; }
+            if (skipFn && skipFn(id)) return;
             if (st.dirty.has(id)) return;
             st.dirty.add(id); added++;
           });
@@ -2900,7 +2967,7 @@
             Array.from(st.removed).forEach(function (id) { if (ghosts.indexOf(Number(id)) >= 0) st.removed.delete(Number(id)); });
             ghosts.forEach(function (id) { if (st.snap) st.snap.delete(Number(id)); });
             const dropped = syncedDropLocal(name, listFn, ghosts);
-            if (dropped) { try { outboxSave(name, st.dirty, st.removed); } catch (e) { } }
+            if (dropped) { try { saveOutbox(); } catch (e) { } }
           }
           /* 🧱 بناء 243: «مطلوب حذف» لسطر مش موجود على السحابة = اتنفّذ فعلًا
              (الرفع اللي قبله نجح أو السطر ما وصلش أصلًا) ⇒ يتشال من الطابور.
@@ -2910,7 +2977,7 @@
             if (!have[id]) { st.removed.delete(id); pruned++; }
           });
           if (added || pruned) {
-            outboxSave(name, st.dirty, st.removed);
+            saveOutbox();
             if (added) queue(50);
           }
         }
@@ -2920,22 +2987,30 @@
     /* 🧱 بناء 241: قرص الطابور بيقدر يرجع في أي وقت (مش عند init بس) — لأن init
        بيتنفّذ والإقلاع لسه بره شركة سحابية (مافيش orgId) فالختم كان بيرجع صفر. */
     function restoreOutbox() {
-      const back = outboxRestore(name, st.dirty, st.removed, st.snap, listFn);
-      if (back && (st.dirty.size || st.removed.size)) {
-        outboxSave(name, st.dirty, st.removed);
-        queue(50);
-      }
+      const back = outboxRestore(name, st.dirty, st.removed, st.snap, listFn, skipFn);
+      const dropped = dropSkipped();
+      if (dropped || back) saveOutbox();
+      if (back && (st.dirty.size || st.removed.size)) queue(50);
       return back;
+    }
+    /* E2: رفعة فورية تتجاوز أي backoff — تُنادى عند رجوع الشبكة أو من زر/نبضة المراقب */
+    function pushNow() {
+      if (st.busy) { st.queued = true; return Promise.resolve(false); }
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      st.fails = 0;
+      return flush();
     }
     return {
       name: name, init: init, markAllDirty: markAllDirty, trackChanges: trackChanges,
       rebase: rebase,
-      queue: queue, flush: flush, reconcile: reconcile, restoreOutbox: restoreOutbox, state: st
+      queue: queue, pushNow: pushNow, flush: flush, reconcile: reconcile, restoreOutbox: restoreOutbox, state: st
     };
   }
 
   const salesPusher = makeRowPusher("sales", function () { return sales; }, saleSyncSig);
-  const journalPusher = makeRowPusher("journal_entries", function () { return journalEntries; }, journalSyncSig);
+  /* E2: القيد المعلّق (تعارض مفتاح مستند) ما يدخلش الطابور ولا المصالحة ولا trackChanges */
+  const journalPusher = makeRowPusher("journal_entries", function () { return journalEntries; }, journalSyncSig,
+    function (id, payload) { try { return jrnSkip(id, payload); } catch (e) { return false; } });
 
   // 🆕 بناء 235: الجداول اللي كانت بتترفع كاملة مع كل حفظ/فاتورة.
   // نفس المصنع ونفس الحارسين، والبصمة من META.toCloud نفسها.
@@ -3112,7 +3187,7 @@
     if (typeof productsDirty !== "undefined" && (productsDirty.size || productsRemoved.size)) productsQueuePush(0);
     if (typeof accountsDirty !== "undefined" && (accountsDirty.size || accountsRemoved.size)) accountsQueuePush(0);
     ALL_ROW_PUSHERS.forEach(function (p) {
-      try { if (p.state.dirty.size || p.state.removed.size) p.queue(0); } catch (e) { }
+      try { if (p.state.dirty.size || p.state.removed.size) p.pushNow(); } catch (e) { }
     });
   }
   let upPendingTimer = null;
@@ -3126,8 +3201,10 @@
       try { healUnsynced(); } catch (e) { }
       // 🧱 بناء 247: نفس النبضة (بلا مؤقت جديد) بتحدّث حالة زرارَي السحابة في الهيدر.
       try { refreshSyncButtons(); } catch (e) { }
+      try { renderJrnHoldBar(); } catch (e) { }
     }, UP_PENDING_TICK_MS);
     updateUpPendingBanner();
+    try { renderJrnHoldBar(); } catch (e) { }
     try { refreshSyncButtons(); } catch (e) { }
   }
   // 🧱 آخر محاولة قبل الإغلاق: flush() مباشرة (مش queue) — الـ setTimeout ما بيدّقش والمرحلة
@@ -10142,7 +10219,7 @@ function saveSettings() {
       if (did) {
         let h = 5381;
         for (let i = 0; i < did.length; i++) { h = (((h << 5) + h) + did.charCodeAt(i)) >>> 0; }
-        return CH[h % 36] + CH[(h >> 5) % 36];
+        return CH[h % 36] + CH[(h >>> 5) % 36]; /* fix: unsigned shift, was giving undefined in invoice numbers */
       }
     } catch (e) { }
     /* اضمان: deviceId() غير متاح ⇒ بصمة محلية ثابتة تُصنع مرة واحدة على الجهاز نفسه */
@@ -13563,17 +13640,34 @@ function saveSettings() {
      لـ console + audit_logs عبر quietGuardWarn — يتشاف بعدين، مش إصلاح صامت. */
   function dedupeJournalRefs(rows) {
     if (!Array.isArray(rows)) return rows;
+    /* E3: أي ref_id ليه قيد معلّق محلي ما يتلمسش — القيد المعلّق هو عمل العميل،
+       وممنوع «تنظيف» السحابة يمسحه (كان بيحصل: الصف السحابي الأقدم بيكسب والمعلّق يختفي). */
+    const heldIds = (function () { try { return jrnHeldIds(); } catch (e) { return new Set(); } })();
+    const heldRefs = new Set();
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      if (!heldIds.has(Number(r.id))) return;
+      const rf = String(r.refId || "").trim();
+      if (rf) heldRefs.add(rf);
+    });
     const best = new Map();
     const out = [];
     (rows || []).forEach(function (r) {
       if (!r) return;
       const ref = String(r.refId || "").trim();
       if (!ref || ref.indexOf("BAL:") === 0) { out.push(r); return; }
+      if (heldRefs.has(ref)) { out.push(r); return; }   /* E3: سيب المعلّق والسحابي مع بعض */
       const cur = best.get(ref);
       const n = Number(r.local_id != null ? r.local_id : r.localId);
       if (!cur) { best.set(ref, r); out.push(r); return; }
       const cn = Number(cur.local_id != null ? cur.local_id : cur.localId);
-      const keep = (n > 0 && (cn <= 0 || n < cn)) ? r : cur;
+      /* E5: السطر اللي سطوره ناقصة (لسه ما نزلتش) مش دليل تطابق — الكامل هو اللي يفضل. */
+      const rOk = jrnLinesComplete(r), cOk = jrnLinesComplete(cur);
+      if (rOk && cOk && jrnLineSig(r) !== jrnLineSig(cur)) {
+        out.push(r);   /* سطور كاملة ومختلفة = تعارض حقيقي ⇒ ممنوع الحذف */
+        return;
+      }
+      const keep = (rOk !== cOk) ? (rOk ? r : cur) : ((n > 0 && (cn <= 0 || n < cn)) ? r : cur);
       const drop = (keep === r) ? cur : r;
       if (keep === r) {
         const ix = out.indexOf(cur);
@@ -13581,14 +13675,138 @@ function saveSettings() {
         best.set(ref, r);
       }
       quietGuardWarn("jrndup:dedup:" + ref,
-        "اتخطى قيد مكرر من لقطة سحابة قديمة: ref_id «" + ref + "»، local_id " +
+        "اتخطى صف قيد مكرر لنفس رقم المستند: ref_id «" + ref + "»، local_id " +
         (Number(drop.local_id != null ? drop.local_id : drop.localId) || 0) +
-        " — احتفظنا بالأقدم local_id " + (Number(keep.local_id != null ? keep.local_id : keep.localId) || 0) + ".");
+        " — احتفظنا بـ local_id " + (Number(keep.local_id != null ? keep.local_id : keep.localId) || 0) +
+        (rOk !== cOk ? " (السطر الكامل هو اللي فضل)." : "."));
     });
     return out;
   }
 
   // الرصيد الافتتاحي مش بيترفع للسحابة عمدًا (build 119) ⇒ رجوعه صفر مش معناه إنه اتغير.
+  /* ================== E5: تعارضات القيود وقت الدمج ==================
+     dedupeJournalRefs كانت بتحذف الصف الأحدث لمجرد تكرار ref_id، وقبل أي رفع — فالتعارض كان
+     بيضيع صامت (اتأكد بالتجربة: الصف اختفى من الذاكرة والقرص والـ outbox، ولا سجل ولا شريط).
+     هنا بنفرّق قبل أي حذف بين تلات حالات:
+       1) سطور ناقصة/لسه ما نزلتش (stub) ⇒ مش دليل تطابق ولا تعارض. السطر الكامل هو المرجع.
+       2) سطور كاملة ومتطابقة ⇒ نفس المستند مكرر ⇒ يفضل واحد (الأقدم local_id).
+       3) سطور كاملة ومختلفة ⇒ تعارض حقيقي ⇒ مفيش حذف، والمحلي يتحجز بالكامل قبل ما يدخل الأرصدة.
+     المقارنة بالأرقام المخزّنة نفسها بلا أي تقريب جديد، عشان قيدين بفروق صغيرة ما يتساووش. */
+  function jrnLinesComplete(row) {
+    return !!(row && Array.isArray(row.lines) && row.lines.length);
+  }
+  function jrnLineSig(row) {
+    return (row && Array.isArray(row.lines) ? row.lines : []).map(function (l) {
+      return String(Number(l && l.accountId) || 0) + "|" + String(Number(l && l.debit) || 0) + "|" + String(Number(l && l.credit) || 0);
+    }).sort().join(";");
+  }
+  function jrnInconsistentKey() { try { const o = DATA && DATA.orgId && DATA.orgId(); return o ? "mizan_jrn_inconsistent:" + o : ""; } catch (e) { return ""; } }
+  function jrnInconsistentAll() {
+    const k = jrnInconsistentKey();
+    if (!k) return {};
+    try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function jrnInconsistentSave(m) {
+    const k = jrnInconsistentKey();
+    if (!k) return;
+    try { localStorage.setItem(k, JSON.stringify(m)); } catch (e) { }
+  }
+  function jrnInconsistentCount() { try { return Object.keys(jrnInconsistentAll()).length; } catch (e) { return 0; } }
+  function jrnInconsistentAdd(refId, rows) {
+    const map = jrnInconsistentAll();
+    map[String(refId)] = {
+      refId: String(refId),
+      at: Date.now(),
+      rows: (rows || []).map(function (r) {
+        return {
+          id: Number(r && r.id) || 0,
+          number: String((r && r.number) || ""),
+          date: String((r && r.date) || ""),
+          debit: Number(r && r.debit) || 0,
+          credit: Number(r && r.credit) || 0,
+          lines: (r && Array.isArray(r.lines) ? r.lines : []).map(function (l) {
+            return { accountId: Number(l.accountId) || 0, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 };
+          })
+        };
+      })
+    };
+    jrnInconsistentSave(map);
+    try {
+      addActivity("تعارض قيود غير محلول",
+        "رقم المستند «" + String(refId) + "» عليه قيدان مختلفان على السحابة. الأرصدة والتقارير غير مؤكدة لحد المراجعة.");
+    } catch (e) { }
+  }
+  /* بيحجز القيود المتعارضة قبل ما تدخل الأرصدة، وبيرجّع نفس القايمة. */
+  function jrnMergeCollisions(merged, cloudRows) {
+    if (!Array.isArray(merged) || !merged.length) return merged;
+    const cloudIds = new Set((cloudRows || []).map(function (c) {
+      return Number(c && (c.local_id != null ? c.local_id : c.id));
+    }).filter(function (n) { return n > 0; }));
+    const groups = new Map();
+    merged.forEach(function (r) {
+      if (!r) return;
+      const ref = String(r.refId || "").trim();
+      if (!ref || ref.indexOf("BAL:") === 0) return;
+      const g = groups.get(ref) || [];
+      g.push(r);
+      groups.set(ref, g);
+    });
+    groups.forEach(function (rows, ref) {
+      if (rows.length < 2) return;
+      const complete = rows.filter(jrnLinesComplete);
+      if (complete.length < 2) return;                  /* stub + كامل = مش تعارض، ومافيش دليل تطابق */
+      const sigs = new Set(complete.map(jrnLineSig));
+      if (sigs.size === 1) return;                       /* نفس المستند مكرر ⇒ dedupe تتحاها */
+      const localOnly = complete.filter(function (r) { return !cloudIds.has(Number(r.id)); });
+      const cloudOnes = complete.filter(function (r) { return cloudIds.has(Number(r.id)); });
+      localOnly.forEach(function (r) {
+        const other = cloudOnes[0] || complete.find(function (x) { return x !== r; }) || null;
+        const rec = jrnHoldAdd({
+          localId: Number(r.id),
+          refId: ref,
+          oldLocalId: other ? Number(other.id) : 0,
+          cloudLines: other && Array.isArray(other.lines) ? other.lines.slice(0, 40).map(function (l) {
+            return { debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 };
+          }) : []
+        }, r);
+        if (!rec) return;
+        try { jrnHoldQuiet(Number(r.id)); } catch (e) { }
+        try {
+          addActivity("قيد معلّق", "قيد «" + String(r.number || r.id) + "» اتحفظ وتعطّل ترحيله وقت المزامنة: رقم المستند «" +
+            ref + "» مستخدم على السحابة بقيود مختلفة. مش داخل في الأرصدة لحد المراجعة.");
+        } catch (e) { }
+      });
+      if (!localOnly.length && cloudOnes.length >= 2) {
+        /* السحابة نفسها فيها قيدان مختلفان بنفس المفتاح ⇒ خلل محاسبي غير محلول، لازم يبان. */
+        jrnInconsistentAdd(ref, complete);
+      }
+    });
+    return merged;
+  }
+  function jrnInconsistentRender(list) {
+    const map = jrnInconsistentAll();
+    const ids = Object.keys(map);
+    if (!ids.length) return;
+    const head = document.createElement("div");
+    head.style.cssText = "border:1px solid #d9534f;border-radius:10px;padding:10px;margin-bottom:8px;text-align:right;background:#fff5f5";
+    head.innerHTML = '<div style="font-weight:700;color:#a94442">⛔ تعارض غير محلول على السحابة</div>' +
+      '<div class="muted" style="font-size:12px">الأرقام دي عليها أكتر من قيد مختلف على السحابة. التقارير والأرصدة غير مؤكدة لحد ما تراجعها. البيانات محفوظة زي ما هي.</div>';
+    list.appendChild(head);
+    ids.forEach(function (k) {
+      const r = map[k] || {};
+      const box = document.createElement("div");
+      box.style.cssText = "border:1px solid #e3d9c6;border-radius:10px;padding:10px;margin-bottom:8px;text-align:right";
+      const rows = (r.rows || []).map(function (x) {
+        const ls = (x.lines || []).map(function (l) {
+          return "#" + String(l.accountId) + " " + fmt(Number(l.debit) || 0) + "/" + fmt(Number(l.credit) || 0);
+        }).join(" · ");
+        return "local_id " + String(x.id) + " — " + esc(String(x.number || "")) + " — " + esc(ls);
+      }).join("<br>");
+      box.innerHTML = '<div style="font-weight:700">مرجع المستند: ' + esc(String(r.refId || k)) + "</div>" +
+        '<div class="muted" style="font-size:12px">' + rows + "</div>";
+      list.appendChild(box);
+    });
+  }
   function keepTreasuryOpening(c, loc) {
     const row = Object.assign({}, c);
     if (loc && Number(row.openingBalance || 0) === 0 && Number(loc.openingBalance || 0) !== 0) {
@@ -13815,6 +14033,8 @@ function saveSettings() {
            وإلا يفضل «مدين/دائن صفر» في «القيود اليومية» و«لا توجد حركات» في كشف الحساب. */
         if (t.name === "journal_entries") {
           try { m.merged.forEach(healJournalRow); } catch (e) { }
+          /* E5: التعارض بيتحجز هنا قبل t.set — يعني قبل ما الصف يدخل الأرصدة أو القرص. */
+          try { m.merged = jrnMergeCollisions(m.merged, cloud); } catch (e) { }
           try { m.merged = dedupeJournalRefs(m.merged); } catch (e) { }
         }
         t.set(m.merged);
@@ -16708,6 +16928,7 @@ id: nextVoucherId(),
       });
       // 🆕 بناء 314: الحركة تُضاف لصفّ واحد بس (الصف الأساسي للحساب) — ما تتكررش على البنك وإنستا باي مع بعض.
       (journalEntries || []).forEach((j) => {
+        if (!jrnPosted(j)) return;   /* E2: القيد المعلّق مش في حركة الخزينة */
         ((j && j.lines) || []).forEach((l) => {
           const a = (accounts || []).find((x) => x && Number(x.id) === Number(l && l.accountId));
           if (!a) return;
@@ -20841,6 +21062,7 @@ id: nextVoucherId(),
     const id = Number(a.id);
     let net = 0;
     (journalEntries || []).forEach((j) => {
+      if (!jrnPosted(j)) return;   /* E2: القيد المعلّق مش منشور */
       ((j && j.lines) || []).forEach((l) => {
         if (Number(l && l.accountId) === id) net += (Number(l && l.debit) || 0) - (Number(l && l.credit) || 0);
       });
@@ -20864,6 +21086,7 @@ id: nextVoucherId(),
   function profitFromLedger(within) {
     let total = 0;
     (journalEntries || []).forEach((j) => {
+      if (!jrnPosted(j)) return;   /* E2: القيد المعلّق مش منشور */
       if (within && !within(j && j.date)) return;
       ((j && j.lines) || []).forEach((l) => {
         const a = (accounts || []).find((x) => x && Number(x.id) === Number(l && l.accountId));
@@ -21064,7 +21287,8 @@ id: nextVoucherId(),
       const jdir = jrnDir(j);
       // 🆕 بناء 154: القيد اللي اتعمله قيد عكسي يتعلّم (↩️ معكوس) ويتشطب بصريًا
       const revd = revSet.has(Number(j.id));
-      const refTxt = String(j.ref || "") + (revd ? " ↩️ معكوس" : "");
+      const held = jrnIsHeld(j);
+      const refTxt = (held ? "⏸ معلّق (مش مرحّل) — " : "") + String(j.ref || "") + (revd ? " ↩️ معكوس" : "");
       tr.innerHTML =
         '<td hidden></td>' +
         '<td>' + esc(j.number) + '</td>' +
@@ -21074,6 +21298,7 @@ id: nextVoucherId(),
         amtTd(j.credit, jdir) +
         '<td>' + esc(refTxt) + '</td>';
       if (revd) tr.classList.add("jrn-reversed");
+      if (held) { tr.style.background = "#fff4e5"; tr.title = "قيد معلّق: رقم المستند مستخدم على السحابة بقيود مختلفة — خارج الأرصدة لحد المراجعة (شريط أسفل الشاشة)"; }
       tr.title = "اضغط ضغطتين على القيد لفتح قائمة (طباعة / حذف بعمل قيد عكسي — للقيود اليدوية اللي بلا مستند)";
       tr.addEventListener("dblclick", (ev) => jrnCtxMenu(ev, j));
       tbody.appendChild(tr);
@@ -22707,6 +22932,616 @@ id: nextVoucherId(),
   }
   // 🆕 بناء 313: تسوية «كاش الرصيد الجاري» فقط. الافتتاحي اتجمد نهائيًا، والرصيد الحقيقي
   // بيتحسب دايمًا من accountCurrent = openingBalance + صافي القيود.
+  /* build 319: (1) drop a local duplicate journal entry the cloud proved identical to an existing one;
+     (2) remember which journal document keys the cloud has confirmed (24 h), so the self-heal never re-posts them. */
+  function jrnAckedKey() { try { const o = DATA && DATA.orgId && DATA.orgId(); return o ? "mizan_jrn_acked:" + o : ""; } catch (e) { return ""; } }
+  function jrnAckedMap() {
+    const k = jrnAckedKey(); if (!k) return {};
+    try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function jrnAckedRefs() {
+    const m = jrnAckedMap(), now = Date.now(), out = new Set();
+    Object.keys(m).forEach((r) => { if (now - Number(m[r]) < 86400000) out.add(r); });
+    return out;
+  }
+  function jrnAckedNote(ids) {
+    const k = jrnAckedKey(); if (!k || !Array.isArray(journalEntries)) return;
+    const want = new Set((ids || []).map(Number));
+    const m = jrnAckedMap(), now = Date.now();
+    let ch = false;
+    journalEntries.forEach((j) => { const r = String((j && j.refId) || "").trim(); if (r && want.has(Number(j.id)) && !m[r]) { m[r] = now; ch = true; } });
+    if (!ch) return;
+    Object.keys(m).forEach((r) => { if (now - Number(m[r]) >= 86400000) delete m[r]; });
+    try { localStorage.setItem(k, JSON.stringify(m)); } catch (e) { }
+  }
+  /* ===== E2 (بناء 320): القيود المعلّقة بسبب تعارض مفتاح المستند =====
+     العلة المقيسة في اختبار E: قيد بسطور مختلفة عن قيد سحابي بنفس ref_id اترفض من السحابة،
+     اتحفظ محليًا (صح)، لكنه دخل في الأرصدة والكشوف (كاش 850 مقابل خزينة 600) بلا أي علامة
+     ظاهرة. القواعد هنا:
+       • القيد يفضل محفوظًا كاملًا — مفيش مسح تلقائي ولا فقدان عمل.
+       • ما يدخلش في أي رصيد أو كشف «منشور» لحد ما صاحبه يقرر (jrnPosted).
+       • لازم يبان: شريط سفلي + شارة على سطر القيد + سطرين في سجل النشاط (تعليق ثم قرار).
+       • ما يفضلش يعيد المحاولة للأبد: بيتشال من طابور الرفع لحد ما يتحل. */
+  function jrnHoldKey() { try { const o = DATA && DATA.orgId && DATA.orgId(); return o ? "mizan_jrn_hold:" + o : ""; } catch (e) { return ""; } }
+  function jrnHoldAll() { const k = jrnHoldKey(); if (!k) return {}; try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; } }
+  let jrnHoldCache = null, jrnHoldCacheKey = "";
+  function jrnHoldSave(map) {
+    const k = jrnHoldKey(); jrnHoldCache = null;
+    if (!k) return;
+    try { localStorage.setItem(k, JSON.stringify(map || {})); } catch (e) { }
+  }
+  function jrnHeldIds() {
+    const k = jrnHoldKey();
+    if (jrnHoldCache && jrnHoldCacheKey === k) return jrnHoldCache;
+    const m = jrnHoldAll(), out = new Set();
+    Object.keys(m).forEach(function (id) { const n = Number(id); if (n > 0) out.add(n); });
+    jrnHoldCache = out; jrnHoldCacheKey = k; return out;
+  }
+  function jrnIsHeld(j) { return !!j && jrnHeldIds().has(Number(j.id)); }
+  /* E6: بصمة استبعاد مربوطة بالصف نفسه (localId + refId + بصمة السطور + epoch) —
+     بتمنع طابورًا قديمًا على القرص من إنه يرجّع قيدًا استبعده المالك،
+     ومش بتمنع مستندًا شرعيًا لاحقًا حتى لو استخدم نفس المرجع أو نفس الرقم المحلي. */
+  function jrnDiscardKey() { try { const o = DATA && DATA.orgId && DATA.orgId(); return o ? "mizan_jrn_discard:" + o : ""; } catch (e) { return ""; } }
+  function jrnDiscardAll() { const k = jrnDiscardKey(); if (!k) return {}; try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; } }
+  function jrnDiscardSave(map) { const k = jrnDiscardKey(); if (!k) return; try { localStorage.setItem(k, JSON.stringify(map || {})); } catch (e) { } }
+  function jrnEntrySig(j) {
+    if (!j) return "";
+    const lines = ((j && j.lines) || []).map(function (l) {
+      return Number(l && l.accountId) + ":" + round2(Number(l && l.debit) || 0) + ":" + round2(Number(l && l.credit) || 0);
+    }).join("|");
+    return [String((j && j.refId) || ""), String((j && j.date) || ""), String((j && j.number) || ""), lines].join("#");
+  }
+  function jrnDiscardMark(id, rec, entry) {
+    const n = Number(id);
+    if (!(n > 0)) return null;
+    const map = jrnDiscardAll();
+    const t = {
+      localId: n,
+      refId: String((rec && rec.refId) || (entry && entry.refId) || ""),
+      sig: jrnEntrySig(entry || (rec && rec.entry) || null),
+      epoch: (function () { try { return localResetEpoch(DATA.orgId()) || 0; } catch (e) { return 0; } })(),
+      at: Date.now()
+    };
+    map[String(n)] = t;
+    jrnDiscardSave(map);
+    return t;
+  }
+  function jrnDiscardPrune() {
+    let map; try { map = jrnDiscardAll(); } catch (e) { return; }
+    const ids = Object.keys(map); if (!ids.length) return;
+    let ep = 0; try { ep = Number(localResetEpoch(DATA.orgId()) || 0); } catch (e) { ep = 0; }
+    let changed = false;
+    ids.forEach(function (k) { const t = map[k] || {}; if (Number(t.epoch || 0) !== ep) { delete map[k]; changed = true; } });
+    if (changed) jrnDiscardSave(map);
+  }
+  function jrnSkip(id, payload) {
+    const n = Number(id);
+    if (!(n > 0)) return false;
+    try { if (jrnHeldIds().has(n)) return true; } catch (e) { }
+    try {
+      const t = jrnDiscardAll()[String(n)];
+      if (!t) return false;
+      if (Number(t.epoch || 0) !== Number(localResetEpoch(DATA.orgId()) || 0)) return false;
+      const cand = payload || (journalEntries || []).find(function (j) { return j && Number(j.id) === n; }) || null;
+      if (!cand) return true;
+      if (String(t.refId || "") !== String(cand.refId || "")) return false;
+      return String(t.sig || "") === jrnEntrySig(cand);
+    } catch (e) { return false; }
+  }
+
+  function jrnPosted(j) { return !!j && !jrnIsHeld(j); }
+  function jrnHoldCount() { return jrnHeldIds().size; }
+  function jrnHeldNetFor(accId) {
+    const id = Number(accId); let net = 0;
+    if (!(id > 0)) return 0;
+    const held = jrnHeldIds();
+    if (!held.size) return 0;
+    (journalEntries || []).forEach(function (j) {
+      if (!j || !held.has(Number(j.id))) return;
+      ((j.lines) || []).forEach(function (l) {
+        if (Number(l && l.accountId) === id) net += (Number(l.debit) || 0) - (Number(l.credit) || 0);
+      });
+    });
+    return round2(net);
+  }
+  /* القيد المعلّق ما يفضلش في طابور الرفع: مفيش معنى لإعادة محاولة هترفض بنفس المفتاح */
+  function jrnHoldQuiet(lid) {
+    const id = Number(lid);
+    try {
+      const st = journalPusher && journalPusher.state;
+      if (st) {
+        st.dirty.delete(id); st.removed.delete(id);
+        outboxSave("journal_entries", st.dirty, st.removed);
+      }
+    } catch (e) { }
+    try {
+      const w = window.CLOUD && window.CLOUD.state;
+      if (w && w.pushFailed && Array.isArray(w.pushFailed.journal_entries))
+        w.pushFailed.journal_entries = w.pushFailed.journal_entries.filter(function (x) { return Number(x) !== id; });
+    } catch (e) { }
+  }
+  /* شيل سجلات لقيود مابقتش موجودة محليًا — بشرط إن القيود تكون اتحمّلت فعلًا */
+  function jrnHoldPrune() {
+    try { jrnDiscardPrune(); } catch (e) { }
+    let map;
+    try { map = jrnHoldAll(); } catch (e) { return; }
+    const ids = Object.keys(map);
+    if (!ids.length) return;
+    try { if (jrnStillLoading()) return; } catch (e) { return; }
+    const have = new Set((journalEntries || []).map(function (j) { return Number(j && j.id); }));
+    let changed = false;
+    let ep = 0; try { ep = Number(localResetEpoch(DATA.orgId()) || 0); } catch (e) { ep = 0; }
+    ids.forEach(function (k) {
+      const r0 = map[k] || {};
+      if (have.has(Number(k))) { if (r0.orphan === true) { delete r0.orphan; map[k] = r0; changed = true; } return; }
+      /* E6: حجز «يتيم» (مالوش صف محلي) هو الدليل الوحيد على القيد ⇒ ما يتمسحش بالحارس الدوري،
+         بس بيتشال لو العصر اتغيّر (تفريغ/شركة جديدة). */
+      if (r0.orphan === true) { if (Number(r0.epoch || 0) !== ep) { delete map[k]; changed = true; } return; }
+      delete map[k]; changed = true;
+    });
+    if (changed) jrnHoldSave(map);
+  }
+  /* E3: إرجاع القيد المعلّق من نسخته المحفوظة لو الجدول المحلي فقد السطر
+     (تبديل شركة، تفريغ، فتح على جهاز/أوريجين جديد). الاعتماد على السجل على القرص فقط —
+     مفيش اعتماد على أي حالة في الذاكرة. */
+  function jrnHoldRehydrate() {
+    let map;
+    try { map = jrnHoldAll(); } catch (e) { return 0; }
+    const ids = Object.keys(map);
+    if (!ids.length) return 0;
+    try { if (jrnStillLoading()) return 0; } catch (e) { return 0; }
+    if (!Array.isArray(journalEntries)) return 0;
+    const have = new Set((journalEntries || []).map(function (j) { return Number(j && j.id); }));
+    let back = 0, changed = false;
+    ids.forEach(function (k) {
+      const r = map[k] || {};
+      /* E4: نسخة أقدم من بصمة التفريغ = بيانات أُبطلت بقرار المالك — تتشال وما ترجعش. */
+      try {
+        if (Number(r.epoch || 0) < (localResetEpoch(DATA.orgId()) || 0)) { delete map[k]; changed = true; return; }
+      } catch (e) { }
+      const snap = r && r.entry;
+      if (!snap || !Array.isArray(snap.lines) || !snap.lines.length) return;
+      const id = Number(snap.id);
+      if (!(id > 0) || have.has(id)) return;
+      const j = {
+        id: id,
+        number: String(snap.number || ("JRN-" + String(id).padStart(4, "0"))),
+        date: String(snap.date || ""),
+        desc: String(snap.desc || ""),
+        ref: String(snap.ref || ""),
+        refType: String(snap.refType || ""),
+        refId: String(snap.refId || r.refId || ""),
+        debit: Number(snap.debit) || 0,
+        credit: Number(snap.credit) || 0,
+        lines: snap.lines.map(function (l) {
+          return { accountId: Number(l.accountId) || 0, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 };
+        })
+      };
+      journalEntries.push(j);
+      have.add(id); back++; changed = true;
+      r.restoredAt = Date.now();
+      map[k] = r;
+    });
+    if (changed) {
+      jrnHoldSave(map);
+      try { persistJournal(); } catch (e) { }
+      try { addActivity("قيد معلّق", "إرجاع " + back + " قيد معلّق من النسخة المحفوظة بعد ما الجدول المحلي فضل فاضي."); } catch (e) { }
+      try { renderJournal(); } catch (e) { }
+    }
+    return back;
+  }
+  /* E6: زراري المودال كانوا بلون شبه أبيض على أبيض — نفس الأزرار ونفس الصلاحيات، ألوان صريحة فقط. */
+  const JRN_BTN_STYLE = "background:#fffdf8;color:#1f1a14;border:1px solid #8d7a63;border-radius:8px;padding:7px 12px;font:700 13px Tajawal,system-ui,sans-serif;cursor:pointer;";
+  const JRN_BTN_DANGER = "background:#fffdf8;color:#8a1c1c;border:1px solid #b5524f;border-radius:8px;padding:7px 12px;font:700 13px Tajawal,system-ui,sans-serif;cursor:pointer;";
+  const JRN_BTN_OFF = "background:#f2eee7;color:#4a4238;border:1px dashed #8d7a63;border-radius:8px;padding:7px 12px;font:700 13px Tajawal,system-ui,sans-serif;cursor:not-allowed;";
+  function jrnHoldBarEl() {
+    let el = document.getElementById("jrnHoldBar");
+    if (el) return el;
+    try {
+      el = document.createElement("div");
+      el.id = "jrnHoldBar";
+      el.setAttribute("role", "status");
+      el.style.cssText = "position:fixed;inset-inline:8px;bottom:10px;z-index:9998;display:none;" +
+        "background:#7a1f1f;color:#fff;border-radius:10px;padding:10px 12px;" +
+        "font:600 13px/1.6 Tajawal,system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.28);text-align:right;";
+      el.innerHTML = '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">' +
+        '<span id="jrnHoldBarTxt"></span>' +
+        '<button type="button" id="jrnHoldBarBtn" style="background:#fff;color:#7a1f1f;border:0;border-radius:8px;' +
+        'padding:6px 12px;font:700 13px Tajawal,system-ui,sans-serif;cursor:pointer">مراجعة</button>' +
+        '</div>';
+      document.body.appendChild(el);
+      const b = el.querySelector("#jrnHoldBarBtn");
+      if (b) b.addEventListener("click", function () { jrnHoldOpen(); });
+    } catch (e) { el = null; }
+    return el;
+  }
+  function renderJrnHoldBar() {
+    try { jrnHoldRehydrate(); } catch (e) { }
+    try { jrnSameDrain(); } catch (e) { }
+    try { jrnHoldPrune(); } catch (e) { }
+    const el = jrnHoldBarEl();
+    if (!el) return;
+    const n = jrnHoldCount();
+    const bad = jrnInconsistentCount();
+    if (!n && !bad) { el.style.display = "none"; return; }
+    const txt = el.querySelector("#jrnHoldBarTxt");
+    if (txt) {
+      if (bad && !n) {
+        txt.textContent = "⛔ " + bad + (bad === 1 ? " رقم مستند عليه قيدان مختلفان" : " أرقام مستندات عليها قيود مختلفة") +
+          " على السحابة — الأرصدة والتقارير غير مؤكدة لحد المراجعة.";
+      } else if (bad) {
+        txt.textContent = "⚠️ " + n + " قيد معلّق، و" + bad + " رقم مستند عليه قيدان مختلفان على السحابة — الأرصدة غير مؤكدة لحد المراجعة.";
+      } else {
+        txt.textContent = "⚠️ " + n + (n === 1 ? " قيد محفوظ لكنه غير مرحّل" : " قيود محفوظة لكنها غير مرحّلة") +
+          " — رقم المستند مستخدم على السحابة بقيود مختلفة. مش داخل في الأرصدة لحد المراجعة.";
+      }
+    }
+    el.style.display = "block";
+  }
+  function jrnHoldOpen() {
+    const map = jrnHoldAll(), ids = Object.keys(map);
+    let ov = document.getElementById("mJrnHold");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.id = "mJrnHold";
+      ov.hidden = true;
+      ov.innerHTML = '<div class="modal modal-tall" id="mJrnHoldBox"><h3>⚠️ قيود معلّقة — تحتاج قرار</h3>' +
+        '<div id="mJrnHoldList"></div>' +
+        '<div style="text-align:left;margin-top:10px"><button type="button" class="btn" id="mJrnHoldClose">إغلاق</button></div></div>';
+      document.body.appendChild(ov);
+      ov.addEventListener("click", function (e) { if (e.target === ov) ov.hidden = true; });
+      const cb = ov.querySelector("#mJrnHoldClose");
+      if (cb) { cb.setAttribute("style", JRN_BTN_STYLE); cb.addEventListener("click", function () { ov.hidden = true; }); }
+    }
+    const list = ov.querySelector("#mJrnHoldList");
+    if (list) {
+      list.innerHTML = "";
+      try { jrnInconsistentRender(list); } catch (e) { }
+      if (!ids.length) list.innerHTML += '<div class="muted">مفيش قيود معلّقة.</div>';
+      ids.forEach(function (k) {
+        const r = map[k] || {};
+        const box = document.createElement("div");
+        box.style.cssText = "border:1px solid #e3d9c6;border-radius:10px;padding:10px;margin-bottom:8px;text-align:right";
+        const cl = (r.cloudLines || []).map(function (l) {
+          return fmt(Number(l.debit) || 0) + " / " + fmt(Number(l.credit) || 0);
+        }).join(" · ");
+        box.innerHTML =
+          '<div style="font-weight:700">قيد ' + esc(String(r.number || r.localId || k)) + " — " + esc(String(r.date || "")) + "</div>" +
+          '<div class="muted" style="font-size:12px">مرجع المستند: ' + esc(String(r.refId || "—")) +
+          " · إجمالي القيد المحلي: " + fmt(Number(r.total) || 0) + " ج.م</div>" +
+          (cl ? '<div class="muted" style="font-size:12px">القيد السحابي الموجود (مدين/دائن لكل سطر): ' + esc(cl) + "</div>" : "") +
+          '<div class="muted" style="font-size:12px">مش داخل في أي رصيد أو كشف لحد ما تقرر. البيانات محفوظة بالكامل.</div>';
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:8px;margin-top:8px;flex-wrap:wrap";
+        const bExp = document.createElement("button");
+        bExp.type = "button"; bExp.className = "btn";
+        bExp.setAttribute("style", JRN_BTN_STYLE);
+        bExp.textContent = "تصدير القيد (ملف)";
+        bExp.addEventListener("click", function () { jrnHoldExport(Number(r.localId || k)); });
+        row.appendChild(bExp);
+        const bRe = document.createElement("button");
+        bRe.type = "button"; bRe.className = "btn";
+        bRe.setAttribute("style", JRN_BTN_OFF);
+        /* E4: الزر ظاهر ومعطّل — عشان يبان إن المسار موجود ومتوقف، مش ناقص. */
+        bRe.disabled = true;
+        bRe.textContent = "إعادة ترحيله كمستند جديد (معطّل مؤقتًا)";
+        bRe.title = "متوقف لحد التحقق من الربط بالفواتير والمخزون والخزينة. استخدم «تصدير القيد».";
+        row.appendChild(bRe);
+        const b1 = document.createElement("button");
+        b1.type = "button"; b1.className = "btn";
+        b1.setAttribute("style", JRN_BTN_DANGER);
+        b1.textContent = "استبعاد القيد المحلي (السحابي هو المعتمد)";
+        b1.addEventListener("click", function () {
+          if (jrnHoldDiscard(Number(r.localId || k))) { try { renderJournal(); } catch (e) { } }
+          jrnHoldOpen(); renderJrnHoldBar();
+        });
+        row.appendChild(b1);
+        box.appendChild(row);
+        list.appendChild(box);
+      });
+    }
+    ov.hidden = false;
+  }
+  /* E4: الترحيل بمفتاح مستند جديد متوقف لحد ما يتثبت إنه ما يضاعفش أثر الفاتورة والمخزون
+     والعميل والخزينة. التصدير هو مسار الاسترجاع المتاح دلوقتي. */
+  const JRN_REPOST_ENABLED = false;
+  /* E3: تصدير القيد المعلّق كملف — شغّال أوفلاين، ومحتاجه قبل أي قرار */
+  function jrnHoldExport(lid) {
+    const id = Number(lid);
+    const map = jrnHoldAll();
+    const rec = map[String(id)] || null;
+    if (!rec) return false;
+    const snap = rec.entry || null;
+    const accName = function (aid) {
+      const a = (accounts || []).find(function (x) { return x && Number(x.id) === Number(aid); });
+      return a ? String(a.code || "") + " " + String(a.nameAr || "") : ("#" + String(aid));
+    };
+    const pack = {
+      exportedAt: new Date().toISOString(),
+      org: (function () { try { return DATA.orgId() || null; } catch (e) { return null; } })(),
+      reason: "held journal entry - duplicate document key on cloud with different lines",
+      entry: snap,
+      entryWithAccountNames: snap ? {
+        number: snap.number, date: snap.date, desc: snap.desc, refId: snap.refId,
+        lines: (snap.lines || []).map(function (l) {
+          return { account: accName(l.accountId), debit: l.debit, credit: l.credit };
+        })
+      } : null,
+      cloudLines: rec.cloudLines || [],
+      cloudLocalId: rec.oldLocalId || 0
+    };
+    try {
+      const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "mizan-held-entry-" + String(rec.number || id) + ".json";
+      a.click();
+      setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) { } }, 4000);
+      addActivity("قيد معلّق", "تصدير القيد المعلّق «" + String(rec.number || id) + "» كملف.");
+      return true;
+    } catch (e) {
+      try { toast("التصدير ما كملش — جرّب من متصفح تاني أو انسخ الأرقام من الشاشة.", "warning"); } catch (e2) { }
+      return false;
+    }
+  }
+  /* E3: إعادة ترحيل القيد المعلّق كمستند جديد (مفتاح مستند جديد) — الطريق الآمن لقيد
+     مختلف فعلًا: نفس السطور والأطراف، بلا إعادة استخدام ref_id اللي السحابة شايفاه. */
+  function jrnHoldRepost(lid) {
+    const id = Number(lid);
+    const map = jrnHoldAll();
+    const rec = map[String(id)] || null;
+    if (!rec) return false;
+    if (!JRN_REPOST_ENABLED) {
+      try {
+        toast("الترحيل التلقائي معطّل مؤقتًا لحد ما يتم التحقق من الربط بالفواتير والمخزون. استخدم «تصدير القيد» وسجّله يدويًا.", "warning");
+      } catch (e) { }
+      return false;
+    }
+    const snap = rec.entry || null;
+    if (!snap || !Array.isArray(snap.lines) || !snap.lines.length) {
+      try { toast("نسخة القيد المحفوظة ناقصة — صدّر القيد وسجّله يدويًا.", "warning"); } catch (e) { }
+      return false;
+    }
+    if (!confirm("إعادة ترحيل القيد «" + String(rec.number || id) + "» كمستند جديد؟\n" +
+      "هيتسجّل قيد جديد بنفس السطور بمفتاح مستند مختلف، والقيد المعلّق هيتشال بعد كده.")) return false;
+    const newId = nextJournalId();
+    const j = {
+      id: newId,
+      number: jrnNo(newId),
+      date: String(snap.date || todayISO()),
+      desc: String(snap.desc || "") + " (مُعاد ترحيله من قيد معلّق " + String(rec.number || id) + ")",
+      ref: "قيد معلّق معاد ترحيله",
+      refType: "يدوي",
+      refId: "MRN:" + newId,
+      lines: snap.lines.map(function (l) {
+        return { accountId: Number(l.accountId) || 0, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 };
+      })
+    };
+    const d = round2(j.lines.reduce(function (m, l) { return m + (Number(l.debit) || 0); }, 0));
+    const c = round2(j.lines.reduce(function (m, l) { return m + (Number(l.credit) || 0); }, 0));
+    if (Math.abs(d - c) > 0.01) {
+      try { toast("سطور القيد مش متوازنة — الترحيل اتلغى. راجع القيد الأول.", "warning"); } catch (e) { }
+      return false;
+    }
+    j.debit = d; j.credit = c;
+    journalEntries.push(j);
+    try { settleJrnLines(j.lines, 1); } catch (e) { }
+    const i = (journalEntries || []).findIndex(function (x) { return x && Number(x.id) === id; });
+    if (i >= 0) journalEntries.splice(i, 1);
+    delete map[String(id)];
+    jrnHoldSave(map);
+    try { persistJournal(); } catch (e) { }
+    try {
+      addActivity("قيد معلّق", "أُعيد ترحيل القيد المعلّق «" + String(rec.number || id) + "» كمستند جديد " + j.number +
+        " (مفتاح MRN:" + newId + ") بنفس السطور — والقيد المعلّق اتشال.");
+    } catch (e) { }
+    try { quietGuardWarn("jrndup:repost:" + String(rec.refId || id), "قيد معلّق اتعاد ترحيله كمستند جديد " + j.number + "."); } catch (e) { }
+    try { toast("اترحّل قيد جديد " + j.number + " بنفس السطور — والقيد المعلّق اتشال.", "success"); } catch (e) { }
+    return true;
+  }
+  /* E6: «نفس القيد» اللي بيتقرر والسجل لسه بينزل — ممنوع يتقرر على صف مش موجود.
+     بنحفظ اللقطة الكاملة ونستنى التحميل، وبنحوّلها لحجز لو مفيش مطابقة مؤكدة. */
+  function jrnSameKey() { try { const o = DATA && DATA.orgId && DATA.orgId(); return o ? "mizan_jrn_same:" + o : ""; } catch (e) { return ""; } }
+  function jrnSameAll() { const k = jrnSameKey(); if (!k) return {}; try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; } }
+  function jrnSameSave(map) { const k = jrnSameKey(); if (!k) return; try { localStorage.setItem(k, JSON.stringify(map || {})); } catch (e) { } }
+  function jrnSameEntryOf(en) {
+    if (!en) return null;
+    return {
+      id: Number(en.id), number: String(en.number || ""), date: String(en.date || ""), desc: String(en.desc || ""),
+      ref: String(en.ref || ""), refType: String(en.refType || ""), refId: String(en.refId || ""),
+      debit: Number(en.debit) || 0, credit: Number(en.credit) || 0,
+      lines: ((en.lines) || []).map(function (l) { return { accountId: Number(l.accountId) || 0, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 }; })
+    };
+  }
+  function jrnSameDefer(info) {
+    const lid = Number(info && info.localId) || 0;
+    if (!(lid > 0)) return null;
+    const map = jrnSameAll();
+    if (map[String(lid)]) return map[String(lid)];
+    const en = (journalEntries || []).find(function (j) { return j && Number(j.id) === lid; }) || null;
+    const rec = {
+      localId: lid,
+      refId: String((info && info.refId) || (en && en.refId) || ""),
+      oldLocalId: Number(info && info.oldLocalId) || 0,
+      cloudLines: (info && Array.isArray(info.cloudLines)) ? info.cloudLines.slice(0, 40) : [],
+      entry: jrnSameEntryOf(en),
+      at: Date.now(),
+      epoch: (function () { try { return localResetEpoch(DATA.orgId()) || 0; } catch (e) { return 0; } })()
+    };
+    map[String(lid)] = rec;
+    jrnSameSave(map);
+    return rec;
+  }
+  function jrnSameLinesMatch(localLines, cloudLines) {
+    if (!Array.isArray(cloudLines) || !cloudLines.length) return false;
+    const sig = function (arr) {
+      return (arr || []).map(function (l) {
+        return Number(l && l.accountId) + ":" + round2(Number(l && l.debit) || 0) + ":" + round2(Number(l && l.credit) || 0);
+      }).sort().join("|");
+    };
+    return sig(localLines) === sig(cloudLines);
+  }
+  function jrnSameDrain() {
+    let map; try { map = jrnSameAll(); } catch (e) { return 0; }
+    const keys = Object.keys(map); if (!keys.length) return 0;
+    try { if (jrnStillLoading()) return 0; } catch (e) { return 0; }
+    if (!Array.isArray(journalEntries)) return 0;
+    let done = 0;
+    keys.forEach(function (k) {
+      const r = map[k] || {};
+      const lid = Number(r.localId || k) || 0;
+      if (!(lid > 0)) { delete map[k]; jrnSameSave(map); return; }
+      const i = (journalEntries || []).findIndex(function (j) { return j && Number(j.id) === lid && String(j.refId || "") === String(r.refId || ""); });
+      if (i < 0) {
+        /* الصف مش موجود محليًا — ده مش دليل كفاية لمسح الدليل الوحيد.
+           بنحوّل اللقطة لحجز كامل (نفس شريط المراجعة) وبنسيب القرار للمالك. */
+        try {
+          jrnHoldAdd({ localId: lid, refId: r.refId, oldLocalId: r.oldLocalId, cloudLines: r.cloudLines }, r.entry || null);
+          /* الحجز ده مالوش صف محلي (لسه ما وصلش أصلًا) ⇒ يتعلّم «يتيم» عشان الحارس الدوري
+             ما يمسحوش: اللقطة هي الدليل الوحيد على القيد. */
+          const hm = jrnHoldAll();
+          if (hm[String(lid)]) { hm[String(lid)].orphan = true; jrnHoldSave(hm); }
+          addActivity("قيد معلّق", "قيد مطابق للسحابة لكن نسخته المحلية مش موجودة — محفوظ للمراجعة بلا حذف.");
+        } catch (e) { }
+        delete map[k]; jrnSameSave(map); done++;
+        return;
+      }
+      const row = journalEntries[i];
+      /* E8: لو الصف المحلي هو نفسه الصف السحابي (نفس local_id) فمفيش «تكرار» يتشال:
+         ده الأصل والسحابة عندها نسخة منه. الحذف هنا كان بيضيّع القيد الأصلي، والتصحيح
+         الذاتي بعدها بيعيد ترحيله من جديد ⇒ دورة 409 بلا نهاية. نفس الحارس اللي في
+         مسار onJournalDup319 الفوري (مقارنة oldLocalId) — كان ناقص في المسار المؤجَّل. */
+      if (Number(r.oldLocalId) > 0 && Number(r.oldLocalId) === lid) {
+        try { jrnAckedNote([lid]); } catch (e) { }
+        delete map[k]; jrnSameSave(map);
+        return;
+      }
+      if (!jrnSameLinesMatch(row.lines, r.cloudLines)) {
+        /* مش مطابق فعلًا ⇒ تعارض، مساره الحجز العادي مش حذف صامت */
+        try { jrnHoldAdd({ localId: lid, refId: r.refId, oldLocalId: r.oldLocalId, cloudLines: r.cloudLines }, row); } catch (e) { }
+        delete map[k]; jrnSameSave(map); done++;
+        return;
+      }
+      /* مطابقة مؤكدة بسطور مطابقة ⇒ تكرار حقيقي، نشيل النسخة المحلية */
+      try { jrnAckedNote([lid]); } catch (e) { }
+      try {  } catch (e) { }
+      journalEntries.splice(i, 1);
+      delete map[k]; jrnSameSave(map);
+      done++;
+    });
+    if (done) {
+      try { persistJournal(); } catch (e) { }
+      try { recomputeAccountBalances(); } catch (e) { }
+      try { saveAccounts(); } catch (e) { }
+      try { renderJournal(); } catch (e) { }
+      try { renderJrnHoldBar(); } catch (e) { }
+    }
+    return done;
+  }
+  function jrnHoldDiscard(lid) {
+    const id = Number(lid);
+    const map = jrnHoldAll();
+    const rec = map[String(id)] || null;
+    if (!rec) return false;
+    if (!confirm("استبعاد القيد المحلي «" + String(rec.number || id) + "» نهائيًا؟\n" +
+      "النسخة السحابية هي اللي هتفضل معتمدة. الخطوة دي مسجّلة في سجل النشاط.")) return false;
+    const i = (journalEntries || []).findIndex(function (j) { return j && Number(j.id) === id; });
+    const victim = i >= 0 ? journalEntries[i] : (rec.entry || null);
+    /* E6: التابوت بيتكتب قبل أي تنظيف — عشان أي طابور قديم على القرص ما يرجّعش الصف */
+    try { jrnDiscardMark(id, rec, victim); } catch (e) { }
+    if (i >= 0) {
+      try { jrnAckedNote([id]); } catch (e) { }   // يمنع التصحيح الذاتي من إعادة ترحيل نفس المستند
+      journalEntries.splice(i, 1);
+    }
+    /* E6: الأرصدة هنا مشتقة من القيود المنشورة، والقيد المعلّق ما كانش فيها أصلًا
+       ⇒ مفيش عكس نعمله. إعادة الحساب بعد الحذف هي التصحيح الوحيد، ومكررة بأمان. */
+    try { recomputeAccountBalances(); } catch (e) { }
+    delete map[String(id)];
+    jrnHoldSave(map);
+    try { jrnHoldQuiet(id); } catch (e) { }                     // يشيله من dirty ويكتب الطابور بلا الصف
+    try { outboxPurge("journal_entries", [id]); } catch (e) { }  // ويشيل جسمه من الطابور على القرص
+    try { persistJournal(); } catch (e) { }
+    try { saveAccounts(); } catch (e) { }
+    try { addActivity("قيد معلّق", "استُبعد القيد المحلي «" + String(rec.number || id) + "» (مرجع " + String(rec.refId || "") + ") — النسخة السحابية معتمدة."); } catch (e) { }
+    try { quietGuardWarn("jrndup:discard:" + String(rec.refId || id), "قيد معلّق اتبعد بقرار المستخدم: " + String(rec.number || id) + "."); } catch (e) { }
+    try { toast("اتشال القيد المحلي المعلّق — النسخة السحابية هي المعتمدة.", "success"); } catch (e) { }
+    return true;
+  }  function jrnHoldAdd(info, entryRow) {
+    const lid = Number(info && info.localId) || 0;
+    if (!(lid > 0)) return null;
+    const map = jrnHoldAll();
+    if (map[String(lid)]) return map[String(lid)];
+    /* E5: ممكن الصف لسه ماوصلش `journalEntries` (حجز أثناء الدمج قبل t.set) ⇒ بناخد الصف نفسه،
+       والحجز بيتم قبل ما الصف يدخل الأرصدة، فمافيش لحظة يظهر فيها مرتين. */
+    const en = entryRow || (journalEntries || []).find(function (j) { return j && Number(j.id) === lid; }) || null;
+    const rec = {
+      localId: lid,
+      refId: String((info && info.refId) || (en && en.refId) || ""),
+      oldLocalId: Number(info && info.oldLocalId) || 0,
+      number: String((en && en.number) || ""),
+      date: String((en && en.date) || ""),
+      desc: String((en && en.desc) || ""),
+      total: round2(((en && en.lines) || []).reduce(function (m, l) { return m + (Number(l.debit) || 0); }, 0)),
+      cloudLines: (info && Array.isArray(info.cloudLines)) ? info.cloudLines.slice(0, 40) : [],
+      /* E6: هل أثر القيد داخل الأرصدة المخزّنة دلوقتي؟ (ويب: لأ — مشتقة؛ صيدلية: آه — مخزّنة) */
+      inBal: false,
+      at: Date.now(),
+      /* E4: بصمة التفريغ وقت الحجز. لو المالك فضّى الشركة بعد كده، النسخة دي ما ترجعش. */
+      epoch: (function () { try { return localResetEpoch(DATA.orgId()) || 0; } catch (e) { return 0; } })(),
+      /* E3: نسخة كاملة من القيد نفسه — دي النسخة اللي بتعيش لو جدول القيود اتمسح
+         (تبديل شركة / تفريغ / إعادة فتح). من غيرها كان المعلّق بيتحول لمجرد تذكرة. */
+      entry: en ? {
+        id: Number(en.id),
+        number: String(en.number || ""),
+        date: String(en.date || ""),
+        desc: String(en.desc || ""),
+        ref: String(en.ref || ""),
+        refType: String(en.refType || ""),
+        refId: String(en.refId || ""),
+        debit: Number(en.debit) || 0,
+        credit: Number(en.credit) || 0,
+        lines: ((en.lines) || []).map(function (l) {
+          return { accountId: Number(l.accountId) || 0, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 };
+        })
+      } : null
+    };
+    map[String(lid)] = rec;
+    jrnHoldSave(map);
+    return rec;
+  }
+  function onJournalDup319(info) {
+    if (!info || !Array.isArray(journalEntries)) return;
+    if (info.kind === "same") {
+      /* E6: السجل ممكن يكون لسه بينزل، أو الصف مش موجود لحظتها. ممنوع نقرر على غير دليل:
+         بنحفظ اللقطة كاملة ونستنى التحميل، والقرار بعد التحقق من مطابقة النسخة السحابية. */
+      if (jrnStillLoading()) { try { jrnSameDefer(info); } catch (e) { } try { jrnHoldQuiet(Number(info.localId)); } catch (e) { } return; }
+      const i = journalEntries.findIndex((j) => j && Number(j.id) === Number(info.localId) && String(j.refId || "") === info.refId);
+      if (i < 0) { try { jrnSameDefer(info); } catch (e) { } try { jrnHoldQuiet(Number(info.localId)); } catch (e) { } return; }
+      if (Number(journalEntries[i].id) === Number(info.oldLocalId)) return;
+      try { settleJrnLines(journalEntries[i].lines, -1); } catch (e) { }
+      journalEntries.splice(i, 1);
+      persistJournal(); saveAccounts();
+      try { renderJournal(); } catch (e) { }
+      try { addActivity("قيد مكرر", "قيد مطابق تمامًا لقيد سحابي اترفض واتشال محليًا — مرجع " + String(info.refId || "") + "."); } catch (e) { }
+      return;
+    }
+    if (info.kind !== "conflict") return;
+    const rec = jrnHoldAdd(info);
+    if (!rec) return;
+    try { jrnAckedNote([Number(rec.localId)]); } catch (e) { }
+    jrnHoldQuiet(rec.localId);
+    try { recomputeAccountBalances(); saveAccounts(); } catch (e) { }
+    try {
+      addActivity("قيد معلّق", "قيد «" + rec.number + "» (مرجع " + rec.refId + ") مرفوض من السحابة: نفس رقم المستند بسطور مختلفة. محفوظ محليًا وخارج الأرصدة لحد المراجعة.");
+    } catch (e) { }
+    try { quietGuardWarn("jrndup:conflict:" + rec.refId, "قيد معلّق: " + rec.number + " — نفس ref_id بسطور مختلفة، خارج الأرصدة المنشورة."); } catch (e) { }
+    try { toast("قيد «" + rec.number + "» محفوظ بس معلّق: رقم المستند مستخدم على السحابة بقيود مختلفة. راجعه من الشريط السفلي.", "warning"); } catch (e) { }
+    try { renderJournal(); } catch (e) { }
+    try { renderJrnHoldBar(); } catch (e) { }
+  }
+  try { if (window.CLOUD && typeof window.CLOUD.setJournalDupHandler === "function") window.CLOUD.setJournalDupHandler(onJournalDup319); } catch (e) { }
+
   function settleJrnLines(lines, sign) {
     (lines || []).forEach((l) => {
       const a = accounts.find((x) => Number(x.id) === Number(l.accountId));
@@ -23185,6 +24020,7 @@ id: nextVoucherId(),
     journalEntries.slice()
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (Number(a.id) - Number(b.id)))
       .forEach((j) => {
+        if (!jrnPosted(j)) return;   /* E2: القيد المعلّق مش في الكشف */
         (j.lines || []).forEach((l) => {
           if (Number(l.accountId) === Number(acc.id)) {
             rows.push({ date: j.date, number: j.number, desc: j.desc, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 });
@@ -23313,12 +24149,27 @@ id: nextVoucherId(),
       debit: plan.debit, credit: plan.credit, lines: plan.lines
     };
   }
+  /* E8: سقف التصحيح الذاتي — «هل السحابة عندها المستند فعلًا؟» و«هل حاولنا في الجلسة دي؟».
+     قبل كده الحارس الوحيد كان وجود الـ refId في journalEntries، والمسار اللي بيرفض القيد
+     المكرر (409) بيشيل الصف اللي التصحيح نفسه لسه عامله ⇒ الشرط يفضل قايم وكل دورة
+     (HEAL_MS = 30 ثانية) تعيد ترحيل نسخة جديدة. القائمة المكتوبة mizan_jrn_acked كانت
+     بتتكتب من الفحص/الاستبعاد/التعارض وعمرها ما اتقرأت — دي قراءتها. */
+  const jrnHealTriedMap = new Set();
+  function jrnHealTried(key) {
+    const k = String(key || "").trim();
+    if (!k) return true;
+    if (jrnHealTriedMap.has(k)) return true;
+    jrnHealTriedMap.add(k);
+    return false;
+  }
   function reconcileJournalWithDocs() {
     if (!A.online || A.adopting || A.cleaning) return 0;
     if (!bigDataLoaded("journal_entries")) return 0;
     if (!Array.isArray(journalEntries)) return 0;
     ensureJrnStd();
     let posted = 0;
+    /* E8: قيود السحابة المعروفة (سجل mizan_jrn_acked) — تتقرأ مرة واحدة لكل تشغيلة. */
+    const healAcked = (function () { try { return jrnAckedRefs(); } catch (e) { return new Set(); } })();
     /* 🛡 دفعة 317/dup: منع التكرار عبر اللقطات القديمة/الأجهزة التانية —
        كل مفاتيح الترحيل في Set واحد (بدل find لكل مستند)، وأي مفتاح اترحّل
        فورًا يضيف نفسه عشان ما يتكررش جوه نفس التشغيلة. الحاجز السحابي
@@ -23328,8 +24179,10 @@ id: nextVoucherId(),
     const healInvoice = (kind, inv) => {
       const key = invoiceJrnKey(kind, inv);
       if (!key || healRefs.has(key)) return;
+      if (healAcked.has(key)) return;              /* E8: السحابة عندها المستند — مفيش إعادة ترحيل */
       const plan = invoiceJrnPlan(kind, inv, jrnHealTreasury(inv));
       if (!plan || plan.error) return;
+      if (jrnHealTried(key)) return;               /* E8: محاولة واحدة لكل مستند في الجلسة */
       const who = kind === "sale" ? (inv.customerName || inv.customer || "-") : (inv.supplierName || inv.supplier || "-");
       const tax = round2(inv.taxAmount);
       const entry = jrnHealEntry(invoiceJrnRef(kind) + " رقم " + (inv.invoiceNumber || inv.invoiceNo) + " — " + who +
@@ -23351,6 +24204,7 @@ id: nextVoucherId(),
       if (String(t.paymentMethod || "") === "شيك" || d.includes("شيك") || d.startsWith("سداد شيك") || d.startsWith("تحصيل شيك") || d.startsWith("صرف شيك")) return;
       const key = partyJrnKey(kind, t.id);
       if (!key || healRefs.has(key)) return;
+      if (healAcked.has(key)) return;              /* E8: السحابة عندها المستند — مفيش إعادة ترحيل */
       // 🆕 بناء 203 (بند #1 — قيد مكرر كل دخول): حركة «تحصيل بشيك» قيدها على 1.1.7/1.2.1 بمفتاح
       // CHCUST: (مش CT:) — و`partyJrnOf` ما بتشوفهوش، فالتصحيح الذاتي كان بيعمل قيد «تحصيل»
       // تاني لنفس الحركة (نقد + دين مرتين). نتخطّاها لو قيد شيكها موجود.
@@ -23360,6 +24214,7 @@ id: nextVoucherId(),
       if (chkKey && healRefs.has(chkKey)) return;
       const plan = partyJrnPlan(kind, jrnHealTreasury(t), partyTxAmountOf(t));
       if (!plan || plan.error) return;
+      if (jrnHealTried(key)) return;               /* E8: محاولة واحدة لكل مستند في الجلسة */
       const party = (partyList || []).find((x) => Number(x.id) === Number(t[partyIdField]));
       const entry = jrnHealEntry(PARTY_JRN[kind].ref + (party && party.nameAr ? ": " + party.nameAr : "") +
         " — " + fmt(partyTxAmountOf(t)) + " ج.م", t.date, PARTY_JRN[kind].ref, key, plan);
@@ -23371,10 +24226,12 @@ id: nextVoucherId(),
     const healReturn = (kind, rec, invArr, linkField) => {
       const key = returnJrnKey(kind, rec.id);
       if (!key || healRefs.has(key)) return;
+      if (healAcked.has(key)) return;              /* E8: السحابة عندها المستند — مفيش إعادة ترحيل */
       const inv = (invArr || []).find((x) => Number(x.id) === Number(rec[linkField])) || null;
       const tr = (retCashOf(rec) > 0.0001) ? jrnHealTreasury(rec) : null;
       const plan = returnJrnPlan(kind, rec, inv, tr);
       if (!plan || plan.error) return;
+      if (jrnHealTried(key)) return;               /* E8: محاولة واحدة لكل مستند في الجلسة */
       const who = kind === "sale" ? (rec.customerName || rec.customer || "") : (rec.supplierName || rec.supplier || "");
       const p = plan.part || {};
       const entry = jrnHealEntry(RETURN_JRN[kind].ref + " رقم (" + (rec.returnNumber || rec.returnNo || "") + ") — " +
@@ -23496,7 +24353,11 @@ id: nextVoucherId(),
   function cacheOwners(list) { try { localStorage.setItem(LS_OWNERS, JSON.stringify(list || [])); } catch (e) {} }
   function cachedOwners() { try { return JSON.parse(localStorage.getItem(LS_OWNERS) || "[]") || []; } catch (e) { return []; } }
   function isEquityAcc(a) { return !!a && String(a.type || "").toLowerCase() === "equity"; }
-  function equityRootAcc() { return accounts.find((a) => isEquityAcc(a) && Number(a.parentId) === 0) || null; }
+  /* build 318: the seeded root "3" has type "group"; the equity-only lookup missed it and a second root "3" was created */
+  function equityRootAcc() {
+    return accounts.find((a) => isEquityAcc(a) && Number(a.parentId) === 0) ||
+      accounts.find((a) => a && Number(a.parentId) === 0 && String(a.code) === "3") || null;
+  }
   function equityAccountByCode(code, name) {
     return accounts.find((a) => isEquityAcc(a) && String(a.code) === String(code)) ||
       accounts.find((a) => isEquityAcc(a) && name && a.nameAr === name && Number(a.parentId) !== 0) || null;
@@ -23505,7 +24366,7 @@ id: nextVoucherId(),
     const base = String((parent && parent.code) || fallbackBase);
     let n = 1;
     accounts.forEach((a) => {
-      if (Number(a.parentId) !== Number(parent && parent.id)) return;
+      /* 318: collision-proof: count every account whose code starts with base+"." regardless of parentId */
       const c = String(a.code || "");
       if (c.indexOf(base + ".") !== 0) return;
       const num = parseInt(c.slice(base.length + 1), 10);
