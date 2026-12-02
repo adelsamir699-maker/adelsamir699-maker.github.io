@@ -24906,10 +24906,36 @@ id: nextVoucherId(),
     jrnHealTriedMap.add(k);
     return false;
   }
+  /* build 333: قبل أي ترحيل ذاتي نقرا كل ref_id للقيود الموجودة على السحابة (مرة لكل جلسة).
+     الجهاز الجديد كان بيولّد قيود بأرقام واطية لفواتير قيدها موجود فعلًا على السحابة ⇒ تعليقات كاذبة.
+     لو القراءة لسه ما خلصتش أو فشلت: مفيش ترحيل ذاتي في الدورة دي (بنحاول تاني في الدورة الجاية). */
+  let __cloudJrnRefs = null, __cloudJrnRefsBusy = false;
+  function cloudJrnRefsLoad() {
+    if (__cloudJrnRefs || __cloudJrnRefsBusy) return;
+    try {
+      if (!DATA || !DATA.client || !DATA.client() || !DATA.orgId()) return;
+      __cloudJrnRefsBusy = true;
+      const c = DATA.client(), org = DATA.orgId(), set = new Set();
+      (async function () {
+        try {
+          for (let from = 0; from < 200000; from += 1000) {
+            const r = await c.from("journal_entries").select("ref_id").eq("org_id", org).order("local_id", { ascending: true }).range(from, from + 999);
+            if (r.error) throw r.error;
+            const d = r.data || [];
+            d.forEach((x) => { const k = String((x && x.ref_id) || "").trim(); if (k) set.add(k); });
+            if (d.length < 1000) break;
+          }
+          __cloudJrnRefs = set;
+        } catch (e) { try { console.warn("cloudJrnRefsLoad", e); } catch (e2) { } }
+        __cloudJrnRefsBusy = false;
+      })();
+    } catch (e) { __cloudJrnRefsBusy = false; }
+  }
   function reconcileJournalWithDocs() {
     if (!A.online || A.adopting || A.cleaning) return 0;
     if (!bigDataLoaded("journal_entries")) return 0;
     if (!Array.isArray(journalEntries)) return 0;
+    if (!__cloudJrnRefs) { cloudJrnRefsLoad(); return 0; }
     ensureJrnStd();
     let posted = 0;
     /* E8: قيود السحابة المعروفة (سجل mizan_jrn_acked) — تتقرأ مرة واحدة لكل تشغيلة. */
@@ -24920,6 +24946,7 @@ id: nextVoucherId(),
        uq_journal_org_ref_partial بيرفض أي تكرار حتى لو لقطة جهاز تاني وصلت متأخرة. */
     const healRefs = new Set();
     (journalEntries || []).forEach((j) => { const r = String((j && j.refId) || "").trim(); if (r) healRefs.add(r); });
+    __cloudJrnRefs.forEach((r) => healRefs.add(r));
     const healInvoice = (kind, inv) => {
       const key = invoiceJrnKey(kind, inv);
       if (!key || healRefs.has(key)) return;
