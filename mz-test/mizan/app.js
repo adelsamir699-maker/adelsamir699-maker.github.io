@@ -632,6 +632,7 @@
   let productsDirty = new Set();
   let productsRemoved = new Set();
   let productsPushTimer = null;
+  let UNIT_RUN = false;   // بناء 336: true أثناء تشغيل الوحدة الذرّية (الطوابير تنفّذ فعليًا بدل ما تدخل وحدة جديدة)
   let productsPushBusy = false;
   let productsPushQueued = false;
   let productsPushGen = 0;
@@ -2165,11 +2166,15 @@
     if (productsPushTimer) return;
     productsPushTimer = setTimeout(() => {
       productsPushTimer = null;
-      unitFlushFor(productsFlush, productsFlush);
+      productsFlush();
     }, delay == null ? 0 : delay);
   }
 
   function productsFlush() {
+    if (UNIT_RUN) return productsFlushImpl();
+    return unitFlushFor(productsFlush, productsFlushImpl);
+  }
+  function productsFlushImpl() {
     if (productsPushBusy) { productsPushQueued = true; return Promise.resolve(false); }
     if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
       return Promise.resolve(false);
@@ -2363,7 +2368,7 @@
       accountsPushTimer = null;
       const waiters = accountsPushWaiters;
       accountsPushWaiters = [];
-      unitFlushFor(accountsFlush, accountsFlush).then((ok) => {
+      accountsFlush().then((ok) => {
         waiters.forEach((fn) => { try { fn(ok); } catch (e) { } });
       });
     }, delay == null ? 0 : delay);
@@ -2371,6 +2376,10 @@
   }
 
   function accountsFlush() {
+    if (UNIT_RUN) return accountsFlushImpl();
+    return unitFlushFor(accountsFlush, accountsFlushImpl);
+  }
+  function accountsFlushImpl() {
     if (accountsPushBusy) { accountsPushQueued = true; return Promise.resolve(false); }
     if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
       return Promise.resolve(false);
@@ -2987,13 +2996,17 @@
         st.timer = null;
         const waiters = st.waiters;
         st.waiters = [];
-        unitFlushFor(flush, function () { return flush(); }).then(function (ok) {
+        flush().then(function (ok) {
           waiters.forEach(function (fn) { try { fn(ok); } catch (e) { } });
         });
       }, delay == null ? 0 : delay);
       return p;
     }
     function flush() {
+      if (UNIT_RUN) return flushImpl();
+      return unitFlushFor(flush, flushImpl);
+    }
+    function flushImpl() {
       if (st.busy) { st.queued = true; return Promise.resolve(false); }
       if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
         /* E2: الخروج من غير جدولة كان بيسيب بقايا في الطابور بلا أي محاولة تانية.
@@ -3245,18 +3258,19 @@
     if (!C || !C.unitBegin || !C.unitEnd) return null;
     const ents = unitEntries();
     const blocked = ents.some(function (e) { return e.busy() && e.dirty() > 0; });
-    if (blocked && (tries || 0) < 60) {
+    if (blocked && (tries || 0) < 400) {
       return new Promise(function (r) { setTimeout(r, 150); }).then(function () { return flushAllUnit((tries || 0) + 1); });
     }
     const results = new Map();
     C.unitBegin();
+    UNIT_RUN = true;
     try {
       ents.forEach(function (e) {
         let pr;
         try { pr = Promise.resolve(e.fn()); } catch (x) { pr = Promise.resolve(false); }
         results.set(e.fn, pr.catch(function () { return false; }));
       });
-    } finally { try { C.unitEnd(); } catch (x) { } }
+    } finally { UNIT_RUN = false; try { C.unitEnd(); } catch (x) { } }
     const keys = Array.from(results.keys());
     return Promise.all(keys.map(function (k) { return results.get(k); })).then(function (vals) {
       const out = new Map();
