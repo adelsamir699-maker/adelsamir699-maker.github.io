@@ -2165,7 +2165,7 @@
     if (productsPushTimer) return;
     productsPushTimer = setTimeout(() => {
       productsPushTimer = null;
-      productsFlush();
+      unitFlushFor(productsFlush, productsFlush);
     }, delay == null ? 0 : delay);
   }
 
@@ -2363,7 +2363,7 @@
       accountsPushTimer = null;
       const waiters = accountsPushWaiters;
       accountsPushWaiters = [];
-      accountsFlush().then((ok) => {
+      unitFlushFor(accountsFlush, accountsFlush).then((ok) => {
         waiters.forEach((fn) => { try { fn(ok); } catch (e) { } });
       });
     }, delay == null ? 0 : delay);
@@ -2987,7 +2987,7 @@
         st.timer = null;
         const waiters = st.waiters;
         st.waiters = [];
-        flush().then(function (ok) {
+        unitFlushFor(flush, function () { return flush(); }).then(function (ok) {
           waiters.forEach(function (fn) { try { fn(ok); } catch (e) { } });
         });
       }, delay == null ? 0 : delay);
@@ -3224,6 +3224,52 @@
    * (الكتلة دي محلة بعد تعريف كل الطوابير — `[salesPusher…].concat(rowPushers)` بتتقوَّم
    * فور تعريفها، وحطها فوق كان بيرمي ReferenceError في هدوء الـ try/catch بتاع الإقلاع.) */
   const ALL_ROW_PUSHERS = [salesPusher, journalPusher].concat(rowPushers);
+
+  /* 🧱 بناء 336 — «وحدة ذرّية»: أي رفع بيبدأ (مؤقّت أي طابور) بيرفع **كل** الطوابير المعلّقة
+     (فواتير/مخزون/خزينة/أطراف/قيود/حسابات) في دفعة mizan_sync_batch واحدة = معاملة واحدة
+     على السيرفر. قبل كده كل جدول كان بيرفع لوحده، فانقطاع في النص (متصفح اتقفل/نت وقع)
+     كان بيسيب «فاتورة اتسجّلت والمخزون لأ». لو في طابور شغّال بيرفع (busy) وعليه معلّق،
+     بنستنى لحد ما يفضى عشان الفاتورة ومخزونها ما يتفرقوش على دفعتين.
+     ⚠️ اعتماد: إعادة المحاولة كوحدة بتفترض إن الطوابير المعلّقة على القرص (outbox) ما بتتمسحش —
+     وده شرط على «الرفع ثم التفريغ»: ما يتمسحش أي صف لسه ما وصلش. */
+  function unitEntries() {
+    const list = ALL_ROW_PUSHERS.map(function (p) {
+      return { fn: p.flush, busy: function () { return !!p.state.busy; }, dirty: function () { return p.state.dirty.size + p.state.removed.size; } };
+    });
+    list.push({ fn: productsFlush, busy: function () { return !!productsPushBusy; }, dirty: function () { return productsDirty.size + productsRemoved.size; } });
+    list.push({ fn: accountsFlush, busy: function () { return !!accountsPushBusy; }, dirty: function () { return accountsDirty.size + accountsRemoved.size; } });
+    return list;
+  }
+  function flushAllUnit(tries) {
+    const C = window.CLOUD;
+    if (!C || !C.unitBegin || !C.unitEnd) return null;
+    const ents = unitEntries();
+    const blocked = ents.some(function (e) { return e.busy() && e.dirty() > 0; });
+    if (blocked && (tries || 0) < 60) {
+      return new Promise(function (r) { setTimeout(r, 150); }).then(function () { return flushAllUnit((tries || 0) + 1); });
+    }
+    const results = new Map();
+    C.unitBegin();
+    try {
+      ents.forEach(function (e) {
+        let pr;
+        try { pr = Promise.resolve(e.fn()); } catch (x) { pr = Promise.resolve(false); }
+        results.set(e.fn, pr.catch(function () { return false; }));
+      });
+    } finally { try { C.unitEnd(); } catch (x) { } }
+    const keys = Array.from(results.keys());
+    return Promise.all(keys.map(function (k) { return results.get(k); })).then(function (vals) {
+      const out = new Map();
+      keys.forEach(function (k, i) { out.set(k, vals[i]); });
+      return out;
+    });
+  }
+  function unitFlushFor(triggerFn, direct) {
+    let p = null;
+    try { p = flushAllUnit(0); } catch (e) { p = null; }
+    if (!p) return Promise.resolve(direct());
+    return p.then(function (map) { return map.has(triggerFn) ? map.get(triggerFn) : true; });
+  }
   const UP_PENDING_TICK_MS = 10000;
   /* 🧱 بناء 241: مصالحة واحدة لكل الطوابير — تنادي السحابة وتسأل «الأرقام دي عندك؟».
      بتتنادى (من healUnsynced): بعد كل دمج سحابي، وأول ما النت يرجع، وكل HEAL_MS
@@ -3578,6 +3624,8 @@
       return n;
     };
     const round = function () {
+      const unit = flushAllUnit(0);
+      if (unit) return unit;
       const jobs = names.map(function (nm) {
         const p = PULL_PUSHERS[nm];
         if (!p) return Promise.resolve(true);

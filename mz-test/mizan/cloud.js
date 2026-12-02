@@ -1541,7 +1541,7 @@
     sale_items: 6, purchase_items: 6, sale_return_items: 6, purchase_return_items: 6,
     journal_lines: 6
   };
-  var rowBatch = { ops: {}, timer: null, busy: false, again: false, waiters: [] };
+  var rowBatch = { ops: {}, timer: null, busy: false, again: false, waiters: [], hold: 0, atomic: false };
 
   function useBatchRows() {
     W.batchRows = true;
@@ -1622,7 +1622,16 @@
     return out;
   }
 
+  /* بناء 336 (وحدة ذرّية): أثناء الإمساك (hold) كل الطوابير بتتجمّع في دفعة واحدة = معاملة واحدة
+     على السيرفر (الفاتورة + المخزون + الخزينة + الطرف + القيد). فشل الدفعة = كل حاجة ترجع للطابور
+     مع بعض، مفيش رفع جزئي لكل جدول لوحده. */
+  function unitBegin() { rowBatch.hold++; }
+  function unitEnd() {
+    if (rowBatch.hold > 0) rowBatch.hold--;
+    if (rowBatch.hold === 0 && Object.keys(rowBatch.ops).length) scheduleBatch(0);
+  }
   function scheduleBatch(delay) {
+    if (rowBatch.hold > 0) return;
     if (rowBatch.timer) return;
     rowBatch.timer = setTimeout(function () {
       rowBatch.timer = null;
@@ -1631,6 +1640,7 @@
   }
 
   function queueRowBatch(name, ids, removed, rowsOverride) {
+    if (rowBatch.hold > 0) rowBatch.atomic = true;
     var slot = rowBatch.ops[name];
     if (!slot) slot = rowBatch.ops[name] = { ids: {}, removed: {}, rowsOverride: rowsOverride };
     else if (rowsOverride) slot.rowsOverride = rowsOverride;
@@ -1686,6 +1696,8 @@
   function flushRowBatch() {
     if (rowBatch.busy) { rowBatch.again = true; return; }
     rowBatch.busy = true;
+    var atomic = rowBatch.atomic;
+    rowBatch.atomic = false;
     var pending = rowBatch.ops;
     rowBatch.ops = {};
     var waiters = rowBatch.waiters;
@@ -1777,6 +1789,16 @@
       }
       settleBatch(waiters, {}, true);
     }).catch(function (e) {
+      /* وحدة ذرّية: أي فشل (نت/مهلة/رفض السيرفر) = الدفعة كلها ما اتسجّلتش (معاملة واحدة)،
+         فكل الجداول ترجع للطابور مع بعض وتتعاد كوحدة. المسار المباشر لكل جدول
+         (غير ذرّي) بيفضل بس لـ: دفعة كبيرة، أو دالة الدفعة مش موجودة على السيرفر، أو «تخطّي صامت». */
+      var msg = String((e && (e.message || e.details || e.code)) || e || "");
+      var needsDirect = /too large|silent skip|PGRST202|42883|could not find the function|does not exist|404/i.test(msg);
+      if (atomic && !needsDirect) {
+        try { syncFailed("rows_batch", e); } catch (x) { }
+        settleBatch(waiters, {}, false);
+        return;
+      }
       fallbackBatch(pending, built, waiters, e);
     });
   }
@@ -2361,6 +2383,8 @@
     push: push,
     setTreasuryOpening: setTreasuryOpening,
     pushRows: pushRows,
+    unitBegin: unitBegin,
+    unitEnd: unitEnd,
     listLocalIds: listLocalIds,
     useBatchRows: useBatchRows,
     loadAll: loadAll,
