@@ -632,6 +632,7 @@
   let productsDirty = new Set();
   let productsRemoved = new Set();
   let productsPushTimer = null;
+  let UNIT_RUN = false;   // بناء 336: true أثناء تشغيل الوحدة الذرّية (الطوابير تنفّذ فعليًا بدل ما تدخل وحدة جديدة)
   let productsPushBusy = false;
   let productsPushQueued = false;
   let productsPushGen = 0;
@@ -2170,6 +2171,10 @@
   }
 
   function productsFlush() {
+    if (UNIT_RUN) return productsFlushImpl();
+    return unitFlushFor(productsFlush, productsFlushImpl);
+  }
+  function productsFlushImpl() {
     if (productsPushBusy) { productsPushQueued = true; return Promise.resolve(false); }
     if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
       return Promise.resolve(false);
@@ -2371,6 +2376,10 @@
   }
 
   function accountsFlush() {
+    if (UNIT_RUN) return accountsFlushImpl();
+    return unitFlushFor(accountsFlush, accountsFlushImpl);
+  }
+  function accountsFlushImpl() {
     if (accountsPushBusy) { accountsPushQueued = true; return Promise.resolve(false); }
     if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
       return Promise.resolve(false);
@@ -2994,6 +3003,10 @@
       return p;
     }
     function flush() {
+      if (UNIT_RUN) return flushImpl();
+      return unitFlushFor(flush, flushImpl);
+    }
+    function flushImpl() {
       if (st.busy) { st.queued = true; return Promise.resolve(false); }
       if (!A.online || A.adopting || A.cleaning || !window.CLOUD || !DATA.orgId || !DATA.orgId()) {
         /* E2: الخروج من غير جدولة كان بيسيب بقايا في الطابور بلا أي محاولة تانية.
@@ -3224,6 +3237,53 @@
    * (الكتلة دي محلة بعد تعريف كل الطوابير — `[salesPusher…].concat(rowPushers)` بتتقوَّم
    * فور تعريفها، وحطها فوق كان بيرمي ReferenceError في هدوء الـ try/catch بتاع الإقلاع.) */
   const ALL_ROW_PUSHERS = [salesPusher, journalPusher].concat(rowPushers);
+
+  /* 🧱 بناء 336 — «وحدة ذرّية»: أي رفع بيبدأ (مؤقّت أي طابور) بيرفع **كل** الطوابير المعلّقة
+     (فواتير/مخزون/خزينة/أطراف/قيود/حسابات) في دفعة mizan_sync_batch واحدة = معاملة واحدة
+     على السيرفر. قبل كده كل جدول كان بيرفع لوحده، فانقطاع في النص (متصفح اتقفل/نت وقع)
+     كان بيسيب «فاتورة اتسجّلت والمخزون لأ». لو في طابور شغّال بيرفع (busy) وعليه معلّق،
+     بنستنى لحد ما يفضى عشان الفاتورة ومخزونها ما يتفرقوش على دفعتين.
+     ⚠️ اعتماد: إعادة المحاولة كوحدة بتفترض إن الطوابير المعلّقة على القرص (outbox) ما بتتمسحش —
+     وده شرط على «الرفع ثم التفريغ»: ما يتمسحش أي صف لسه ما وصلش. */
+  function unitEntries() {
+    const list = ALL_ROW_PUSHERS.map(function (p) {
+      return { fn: p.flush, busy: function () { return !!p.state.busy; }, dirty: function () { return p.state.dirty.size + p.state.removed.size; } };
+    });
+    list.push({ fn: productsFlush, busy: function () { return !!productsPushBusy; }, dirty: function () { return productsDirty.size + productsRemoved.size; } });
+    list.push({ fn: accountsFlush, busy: function () { return !!accountsPushBusy; }, dirty: function () { return accountsDirty.size + accountsRemoved.size; } });
+    return list;
+  }
+  function flushAllUnit(tries) {
+    const C = window.CLOUD;
+    if (!C || !C.unitBegin || !C.unitEnd) return null;
+    const ents = unitEntries();
+    const blocked = ents.some(function (e) { return e.busy() && e.dirty() > 0; });
+    if (blocked && (tries || 0) < 400) {
+      return new Promise(function (r) { setTimeout(r, 150); }).then(function () { return flushAllUnit((tries || 0) + 1); });
+    }
+    const results = new Map();
+    C.unitBegin();
+    UNIT_RUN = true;
+    try {
+      ents.forEach(function (e) {
+        let pr;
+        try { pr = Promise.resolve(e.fn()); } catch (x) { pr = Promise.resolve(false); }
+        results.set(e.fn, pr.catch(function () { return false; }));
+      });
+    } finally { UNIT_RUN = false; try { C.unitEnd(); } catch (x) { } }
+    const keys = Array.from(results.keys());
+    return Promise.all(keys.map(function (k) { return results.get(k); })).then(function (vals) {
+      const out = new Map();
+      keys.forEach(function (k, i) { out.set(k, vals[i]); });
+      return out;
+    });
+  }
+  function unitFlushFor(triggerFn, direct) {
+    let p = null;
+    try { p = flushAllUnit(0); } catch (e) { p = null; }
+    if (!p) return Promise.resolve(direct());
+    return p.then(function (map) { return map.has(triggerFn) ? map.get(triggerFn) : true; });
+  }
   const UP_PENDING_TICK_MS = 10000;
   /* 🧱 بناء 241: مصالحة واحدة لكل الطوابير — تنادي السحابة وتسأل «الأرقام دي عندك؟».
      بتتنادى (من healUnsynced): بعد كل دمج سحابي، وأول ما النت يرجع، وكل HEAL_MS
@@ -3578,6 +3638,8 @@
       return n;
     };
     const round = function () {
+      const unit = flushAllUnit(0);
+      if (unit) return unit;
       const jobs = names.map(function (nm) {
         const p = PULL_PUSHERS[nm];
         if (!p) return Promise.resolve(true);
@@ -31502,8 +31564,30 @@ const pwEye = document.getElementById("btnShowPass");
   function adoptCloud() {
     const S = window.MIZAN_STATE;
     const changed = [];
+    /* 🧱 بناء 337 — «اللي لسه ما اتبعتش يكسب على نسخة السحابة القديمة»: صف معلّق في الطابور الدائم
+       (outbox) نسخته المحلية هي الأحدث بالتعريف. قبل كده الدمج كان بيستبدلها بنسخة السحابة،
+       فرصيد صنف (مخزون فاتورة اتقفل المتصفح قبل رفعها) كان بيرجع للقديم والفاتورة نفسها بتترفع ⇒
+       «فاتورة موجودة والمخزون ناقص». دلوقتي الصف المعلّق بيفضل بقيمته المحلية وبيترفع مع وحدته. */
+    function pendingWins(name, merged, localArr) {
+      try {
+        const all = outboxAll(); const o = all && all[name];
+        if (!o || !Array.isArray(o.i) || !o.i.length) return 0;
+        const pl = (o.p && typeof o.p === "object") ? o.p : {};
+        const loc = {}; (localArr || []).forEach(function (r) { if (r && r.id != null) loc[String(r.id)] = r; });
+        const idx = {}; merged.forEach(function (r, k) { if (r && r.id != null) idx[String(r.id)] = k; });
+        let n = 0;
+        o.i.forEach(function (raw) {
+          const id = String(Number(raw));
+          if (idx[id] == null) return;
+          const mine = loc[id] || pl[id];
+          if (mine && typeof mine === "object" && mine !== merged[idx[id]]) { merged[idx[id]] = mine; n++; }
+        });
+        return n;
+      } catch (e) { return 0; }
+    }
     function step(name, cloudArr, localArr, apply) {
       const m = mergeCloudLocal(cloudArr, localArr);
+      try { pendingWins(name, m.merged, localArr); } catch (e) { }
       apply(m.merged);
       if (m.extras > 0) changed.push(name);
     }
