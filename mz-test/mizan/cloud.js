@@ -1727,6 +1727,15 @@
     }
     var count = 0;
     ops.forEach(function (o) { count += (o.rows || []).length + (o.deletes || []).length; });
+    /* 🧱 بناء 339: حركات المخزون (فروق) بتترفع مع نفس الدفعة الذرّية ويطبّقها السيرفر مرة واحدة */
+    var sentMoves = [];
+    try { sentMoves = (window.MIZAN_STOCK_MOVES && window.MIZAN_STOCK_MOVES.get()) || []; } catch (e) { sentMoves = []; }
+    var useV2 = W.v2Missing !== true;
+    if (sentMoves.length && useV2) {
+      ops.push({ table: "stock_moves", rows: sentMoves.slice(0, 3000), deletes: [] });
+      sentMoves = sentMoves.slice(0, 3000);
+      count += sentMoves.length;
+    }
     var payload = null;
     try { payload = JSON.stringify(ops); } catch (e) { payload = null; }
     if (!payload || payload.length > 800000 || count > 1200) {
@@ -1736,10 +1745,12 @@
     Promise.resolve().then(function () {
       // 🛡 حارس التفريغ: نمرر بصمة الجهاز صراحة للـ RPC بجانب الهيدر (السيرفر يفضّل البارامتر).
       var ep = (DATA.currentResetEpoch && DATA.currentResetEpoch()) || 0;
-      return DATA.client().rpc("mizan_sync_batch", { p_ops: ops, p_epoch: ep > 0 ? ep : null });
+      return DATA.client().rpc(useV2 ? "mizan_sync_batch_v2" : "mizan_sync_batch", { p_ops: ops, p_epoch: ep > 0 ? ep : null });
     }).then(function (res) {
       if (res && res.error) throw res.error;
+      if (res && res.data && typeof res.data === "object" && res.data.stock_moves_applied !== undefined) { try { W.lastMovesApplied = res.data.stock_moves_applied; } catch (e) { } delete res.data.stock_moves_applied; }
       applyBatchMap(res && res.data);
+      try { if (sentMoves.length && useV2 && window.MIZAN_STOCK_MOVES) window.MIZAN_STOCK_MOVES.remove(sentMoves.map(function (m) { return m.uid; })); } catch (e) { }
       Object.keys(pending).forEach(function (n) {
         var mm = W.idMap && W.idMap[n];
         if (mm) Object.keys(pending[n].removed).forEach(function (id) { delete mm[Number(id)]; });
@@ -1793,6 +1804,7 @@
          فكل الجداول ترجع للطابور مع بعض وتتعاد كوحدة. المسار المباشر لكل جدول
          (غير ذرّي) بيفضل بس لـ: دفعة كبيرة، أو دالة الدفعة مش موجودة على السيرفر، أو «تخطّي صامت». */
       var msg = String((e && (e.message || e.details || e.code)) || e || "");
+      if (useV2 && /PGRST202|42883|could not find the function/i.test(msg)) W.v2Missing = true;
       var needsDirect = /too large|silent skip|PGRST202|42883|could not find the function|does not exist|404/i.test(msg);
       if (atomic && !needsDirect) {
         try { syncFailed("rows_batch", e); } catch (x) { }
