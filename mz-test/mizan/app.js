@@ -31564,8 +31564,30 @@ const pwEye = document.getElementById("btnShowPass");
   function adoptCloud() {
     const S = window.MIZAN_STATE;
     const changed = [];
+    /* 🧱 بناء 337 — «اللي لسه ما اتبعتش يكسب على نسخة السحابة القديمة»: صف معلّق في الطابور الدائم
+       (outbox) نسخته المحلية هي الأحدث بالتعريف. قبل كده الدمج كان بيستبدلها بنسخة السحابة،
+       فرصيد صنف (مخزون فاتورة اتقفل المتصفح قبل رفعها) كان بيرجع للقديم والفاتورة نفسها بتترفع ⇒
+       «فاتورة موجودة والمخزون ناقص». دلوقتي الصف المعلّق بيفضل بقيمته المحلية وبيترفع مع وحدته. */
+    function pendingWins(name, merged, localArr) {
+      try {
+        const all = outboxAll(); const o = all && all[name];
+        if (!o || !Array.isArray(o.i) || !o.i.length) return 0;
+        const pl = (o.p && typeof o.p === "object") ? o.p : {};
+        const loc = {}; (localArr || []).forEach(function (r) { if (r && r.id != null) loc[String(r.id)] = r; });
+        const idx = {}; merged.forEach(function (r, k) { if (r && r.id != null) idx[String(r.id)] = k; });
+        let n = 0;
+        o.i.forEach(function (raw) {
+          const id = String(Number(raw));
+          if (idx[id] == null) return;
+          const mine = loc[id] || pl[id];
+          if (mine && typeof mine === "object" && mine !== merged[idx[id]]) { merged[idx[id]] = mine; n++; }
+        });
+        return n;
+      } catch (e) { return 0; }
+    }
     function step(name, cloudArr, localArr, apply) {
       const m = mergeCloudLocal(cloudArr, localArr);
+      try { pendingWins(name, m.merged, localArr); } catch (e) { }
       apply(m.merged);
       if (m.extras > 0) changed.push(name);
     }
