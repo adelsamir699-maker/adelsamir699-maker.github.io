@@ -1153,7 +1153,47 @@
     } catch (e) { return Promise.resolve(null); }
   }
 
+  /* build 332: لا يُستبدل أبدًا قيد سحابي يخص مستندًا آخر. جهاز جديد قبل ما القيود تنزل كان بيحجز أرقام من 1
+     ويرفعها، والرفع كان بيكتب فوق الصف السحابي صاحب نفس الرقم (id حتمي من local_id). هنا بنقرأ الصفوف الموجودة
+     بنفس local_id قبل الرفع، وأي صف ref_id بتاعه مختلف بيتشال من الرفعة ويتحجز كقيد معلّق (القيد السحابي يفضل زي ما هو). */
+  function jrnOverwriteGuard(client, rows) {
+    var ids = [];
+    (rows || []).forEach(function (r) { if (r && r.local_id != null) ids.push(Number(r.local_id)); });
+    if (!ids.length) return Promise.resolve({ safe: rows, blocked: [] });
+    var q;
+    try { q = orgScoped(client.from("journal_entries").select("id, local_id, ref_id")).in("local_id", ids); }
+    catch (e) { return Promise.reject(e); }
+    return q.then(function (res) {
+      if (!res || res.error) throw (res && res.error) || new Error("journal overwrite check failed");
+      var byLid = {};
+      (res.data || []).forEach(function (x) { byLid[Number(x.local_id)] = x; });
+      var safe = [], blocked = [];
+      rows.forEach(function (r) {
+        var ex = byLid[Number(r.local_id)];
+        if (ex && String(ex.ref_id || "") && String(r.ref_id || "") && String(ex.ref_id) !== String(r.ref_id)) blocked.push({ row: r, existing: ex });
+        else safe.push(r);
+      });
+      return { safe: safe, blocked: blocked };
+    });
+  }
   function upsertRowsSmart(client, table, rows) {
+    if (table === "journal_entries" && rows && rows.length) {
+      return jrnOverwriteGuard(client, rows).then(function (g) {
+        g.blocked.forEach(function (b) {
+          var lid = Number(b.row.local_id);
+          try {
+            W.journalRefAudit("jrndup:idcollision:" + b.row.ref_id,
+              "منع كتابة فوق قيد سحابي: local_id " + lid + " عند السحابة لمستند «" + b.existing.ref_id + "» والقيد المحلي لمستند «" + b.row.ref_id + "». القيد المحلي اتحجز ومارفعش.");
+          } catch (ae) { }
+          try { W.onJournalDup({ kind: "conflict", localId: lid, oldLocalId: lid, refId: String(b.row.ref_id || ""), cloudLines: [] }); } catch (he) { }
+        });
+        if (!g.safe.length) return [];
+        return upsertRowsSmartRaw(client, table, g.safe);
+      });
+    }
+    return upsertRowsSmartRaw(client, table, rows);
+  }
+  function upsertRowsSmartRaw(client, table, rows) {
     return client.from(table).upsert(rows, { onConflict: "id" }).select("id, local_id").then(function (u) {
       if (u && u.error) {
         var code = String((u.error && u.error.code) || "");

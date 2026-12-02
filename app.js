@@ -22906,7 +22906,19 @@ id: nextVoucherId(),
   //   nextJournalId()/nextVoucherId() بيحترموا «الأرضية» + أكبر رقم موجود فعلًا.
   //   __jrnLastId = آخر id قيد اتولّد، عشان رقم «JRN-####» يطابق id القيد (مش طول المصفوفة).
   let __jrnLastId = 0;
+  let __jrnLoadWaitFrom = 0;
   function nextJournalId() {
+    /* build 332: القيود لسه بتنزل من السحابة ⇒ مافيش حجز رقم قيد (كان بيطلع من 1 ويتعارض مع صفوف سحابية).
+       بنسمح بعد ٩٠ ثانية لو التحميل اتأخر (حماية الكتابة فوق في cloud.js بتفضل شغالة). */
+    try {
+      if (jrnStillLoading()) {
+        if (!__jrnLoadWaitFrom) __jrnLoadWaitFrom = Date.now();
+        if (Date.now() - __jrnLoadWaitFrom < 90000) {
+          try { toast("⏳ قيودك لسه بتنزل من السحابة — استنى ثواني وجرّب تاني.", "warning"); } catch (e) { }
+          throw new Error("القيود لسه بتنزل من السحابة");
+        }
+      } else { __jrnLoadWaitFrom = 0; }
+    } catch (e) { if (e && e.message === "القيود لسه بتنزل من السحابة") throw e; }
     const id = nbAlloc("journal", journalEntries, JRN_ID_FLOOR);
     __jrnLastId = id;
     // 🧱 بناء 256 (#4): حجز فوري + دفع الأرضية للسحابة فورًا (نفس علاج nextTxId).
