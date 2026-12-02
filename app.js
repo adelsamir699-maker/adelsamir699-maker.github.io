@@ -12339,6 +12339,7 @@ function saveSettings() {
       toast("يرجى إضافة أصناف إلى الفاتورة أولاً." + (TOUCH_UI ? " اختار الصنف من القائمة ودوس «➕ إضافة»." : ""), "warning");
       return;
     }
+    if (selfHealGuard(posItems.map((it) => it.productId), savePosInvoice)) return;
     // 🧾 بناء 176: «بره الشيفت ممنوع البيع لغير المالك» — العضو لازم يكون فاتح وردية
     // (على صندوقه). المالك/صاحب الشركة معفيان. لو الشاشة مفعّلة على الحساب بس فيه وردية
     // مفتوحة على كاشير تاني — نمنع برضه (كل واحد بيبيع من صندوقه).
@@ -13092,6 +13093,40 @@ function saveSettings() {
     });
   }
 
+  /* 🩹 بناء 335 (قرار المالك: الرفض نفسه خطأ في نظر العميل): صنف ناقص من ذاكرة الجهاز وقت الحفظ
+     ⇒ البرنامج يسحبه من السحابة بنفسه ويكمّل الحفظ عادي. الرفض يفضل آخر حل لو السحب فشل فعلًا.
+     بيضيف الأصناف الناقصة بس (مش بيكتب فوق أي صنف موجود ولا بيلمس رصيد أي صنف تاني). */
+  function selfHealMissingIds(ids) {
+    const have = new Set((products || []).map((x) => Number(x.id)));
+    const out = [];
+    (ids || []).forEach((i) => { const n = Number(i); if (Number.isFinite(n) && !have.has(n) && out.indexOf(n) < 0) out.push(n); });
+    return out;
+  }
+  function selfHealProducts(missing) {
+    if (!A.online || !window.CLOUD || !window.CLOUD.pullLazyTable) return Promise.resolve(false);
+    return Promise.resolve().then(() => window.CLOUD.pullLazyTable("products")).then((rows) => {
+      if (!Array.isArray(rows)) return false;
+      const want = new Set(missing);
+      rows.forEach((r) => {
+        if (!r || r.id == null || !want.has(Number(r.id))) return;
+        if (products.some((x) => Number(x.id) === Number(r.id))) return;
+        products.push(r);
+        try { productsSnap.set(Number(r.id), productSyncSig(r)); } catch (e) { }
+      });
+      try { persistLocalFromCloud(); } catch (e) { }
+      return selfHealMissingIds(missing).length === 0;
+    }).catch(() => false);
+  }
+  function selfHealGuard(ids, retry) {
+    const miss = selfHealMissingIds(ids);
+    if (!miss.length) return false;
+    toast("⏳ جاري تحميل صنف ناقص من السحابة قبل الحفظ...", "info");
+    selfHealProducts(miss).then((ok) => {
+      if (ok) { retry(); return; }
+      toast("⛔ الفاتورة ما اتحفظتش: " + miss.length + " صنف مش محمّل على الجهاز ده وتعذّر سحبه من السحابة. اتأكد من النت وجرّب تاني.", "error");
+    });
+    return true;
+  }
   function savePurchaseInvoice() {
     /* 🧾 بناء 300: نفس منطق البيع بالظبط على شاشة المشتريات (مصدر قرار واحد). */
     try {
@@ -13105,17 +13140,8 @@ function saveSettings() {
       toast("يرجى إضافة أصناف إلى الفاتورة أولاً." + (TOUCH_UI ? " اختار الصنف من القائمة ودوس «➕ إضافة»." : ""), "warning");
       return;
     }
-    /* build 334: ممنوع ترحيل فاتورة مشتريات وسطر منها مالوش صنف في ذاكرة الجهاز — كان السطر بيتخطّى بالصمت
-       والفاتورة والخزينة والقيد يترحّلوا والمخزون يفضل صفر. دلوقتي الحفظ يقف برسالة واضحة قبل أي أثر. */
-    {
-      const _missPI = ppItems.filter((it) => !products.some((x) => Number(x.id) === Number(it.productId)));
-      if (_missPI.length) {
-        toast("⛔ الفاتورة ما اتحفظتش: " + _missPI.length + " صنف مش محمّل على الجهاز ده لسه (" +
-          _missPI.slice(0, 3).map((it) => it.nameAr || it.code || it.productId).join("، ") +
-          "). دوس «🔄 تحديث من السحابة» وبعدها احفظ تاني.", "error");
-        return;
-      }
-    }
+    /* build 335: صنف ناقص من الذاكرة ⇒ سحب ذاتي من السحابة وإعادة الحفظ؛ الرفض آخر حل (كان 334). */
+    if (selfHealGuard(ppItems.map((it) => it.productId), savePurchaseInvoice)) return;
     let payment = "نقداً"; // 🆕 199: بتُحسب من سطور السداد بعد `t` (مافيش قائمة «الدفع» خلاص)
     const supId = posSupId();
     const supplier = suppliers.find((s) => s.id === supId);
@@ -15944,6 +15970,7 @@ function saveSettings() {
       return;
     }
 
+    if (selfHealGuard(chosen.map((l) => l.line && l.line.productId), saveReturn)) return;
     const wh = inv.warehouse || inv.store || WAREHOUSES[0];
     const date = ($("#retDate").value || todayISO());
     const notes = ($("#retNotes").value || "").trim();
@@ -30920,6 +30947,10 @@ const pwEye = document.getElementById("btnShowPass");
       DATA.requestAccess().then((acc) => {
         if (!accessGranted(acc)) { showDeny(acc); return; }
         hideLoginExpiry();
+        // 🛡 بناء 335: عزل الشركات من أول شاشة بعد الدخول (لوحة «حسابات شركتك») مش بس عند
+        // «دخول البرنامج»: أي حالة محلية من شركة تانية تتمسح + تتفضّى الشاشات قبل أي عرض.
+        try { A.adopting = true; guardOrgSwitch(); } catch (e) { } finally { A.adopting = false; }
+        try { document.querySelectorAll(".view").forEach((v) => { v.hidden = true; }); } catch (e) { }
         showMembersScreen();
       }).catch((err) => { handleAskFailure(err, stageEl); });
       return;
