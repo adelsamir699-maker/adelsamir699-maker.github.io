@@ -13105,6 +13105,17 @@ function saveSettings() {
       toast("يرجى إضافة أصناف إلى الفاتورة أولاً." + (TOUCH_UI ? " اختار الصنف من القائمة ودوس «➕ إضافة»." : ""), "warning");
       return;
     }
+    /* build 334: ممنوع ترحيل فاتورة مشتريات وسطر منها مالوش صنف في ذاكرة الجهاز — كان السطر بيتخطّى بالصمت
+       والفاتورة والخزينة والقيد يترحّلوا والمخزون يفضل صفر. دلوقتي الحفظ يقف برسالة واضحة قبل أي أثر. */
+    {
+      const _missPI = ppItems.filter((it) => !products.some((x) => Number(x.id) === Number(it.productId)));
+      if (_missPI.length) {
+        toast("⛔ الفاتورة ما اتحفظتش: " + _missPI.length + " صنف مش محمّل على الجهاز ده لسه (" +
+          _missPI.slice(0, 3).map((it) => it.nameAr || it.code || it.productId).join("، ") +
+          "). دوس «🔄 تحديث من السحابة» وبعدها احفظ تاني.", "error");
+        return;
+      }
+    }
     let payment = "نقداً"; // 🆕 199: بتُحسب من سطور السداد بعد `t` (مافيش قائمة «الدفع» خلاص)
     const supId = posSupId();
     const supplier = suppliers.find((s) => s.id === supId);
@@ -13296,6 +13307,13 @@ function saveSettings() {
       p.lastPurchasePrice = price;           // «آخر سعر شراء» = سعر آخر فاتورة دايمًا
     });
     saveProducts();
+    /* build 334: أصناف الفاتورة تتعلّم «معلّقة للرفع» صراحة (مش بس بالمقارنة بالبصمة) ⇒ الرفع الإجباري
+       مع الفاتورة (pushInvoiceSettled) بيشيلها قبل رسالة «وصلت للسحابة». */
+    try {
+      ppItems.forEach((it) => { const _pp = products.find((x) => Number(x.id) === Number(it.productId)); if (_pp) productsDirty.add(Number(_pp.id)); });
+      outboxSave("products", productsDirty, productsRemoved);
+      productsQueuePush(0);
+    } catch (e) { }
 
     purchases.push(invoice);
     savePurchases();
