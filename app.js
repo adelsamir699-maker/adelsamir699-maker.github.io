@@ -1959,12 +1959,53 @@
     return false;
   }
 
-  function setStockAt(p, wh, v) {
+  /* 🧱 بناء 339 (المرحلة ٢): كل تغيير مخزون بيتسجّل كـ«حركة» (فرق أو ضبط مطلق) في طابور دائم
+     لكل شركة، وبيترفع مع نفس دفعة الوحدة. السيرفر (mizan_sync_batch_v2) بيطبّق الفرق مرة واحدة
+     (سجل بالـ uid) فمستخدمين/أجهزة كتير مايمسحوش تغيير بعض. */
+  const LS_STOCK_MOVES = "mizan_stock_moves_v1";
+  function stockMovesKey() {
+    try {
+      const o = (typeof DATA !== "undefined" && DATA.orgId && DATA.orgId()) || null;
+      return o ? LS_STOCK_MOVES + ":" + String(o) : null;
+    } catch (e) { return null; }
+  }
+  function stockMovesGet() {
+    const k = stockMovesKey(); if (!k) return [];
+    try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  function stockMovesSave(a) {
+    const k = stockMovesKey(); if (!k) return;
+    try { if (a.length) localStorage.setItem(k, JSON.stringify(a)); else localStorage.removeItem(k); } catch (e) { }
+  }
+  function stockMovesRemove(uids) {
+    const dead = {}; (uids || []).forEach((u) => { dead[u] = 1; });
+    stockMovesSave(stockMovesGet().filter((m) => !dead[m.uid]));
+  }
+  function stockMovesDrop() { const k = stockMovesKey(); if (k) { try { localStorage.removeItem(k); } catch (e) { } } }
+  function stockMoveRecord(p, wh, kind, amt) {
+    try {
+      if (A.cleaning || !p || !(Number(p.id) > 0) || !wh || !stockMovesKey()) return;
+      if (!(Math.abs(amt) > 0) && kind === "delta") return;
+      const a = stockMovesGet();
+      const uid = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + "-" + a.length;
+      const m = { uid: uid, product_local_id: Number(p.id), wh: String(wh), kind: kind };
+      if (kind === "set") m.value = amt; else m.delta = amt;
+      a.push(m);
+      stockMovesSave(a);
+    } catch (e) { }
+  }
+  window.MIZAN_STOCK_MOVES = { get: stockMovesGet, remove: stockMovesRemove };
+  function setStockAt(p, wh, v, opts) {
     if (!p.stock) p.stock = {};
-    p.stock[wh] = Math.round(v * 100) / 100;
+    const old = Object.prototype.hasOwnProperty.call(p.stock, wh) ? (Number(p.stock[wh]) || 0) : 0;
+    const nv = Math.round(v * 100) / 100;
+    p.stock[wh] = nv;
     let total = 0;
     Object.keys(p.stock).forEach((k) => total += Number(p.stock[k]) || 0);
     p.qty = Math.round(total * 100) / 100;
+    if (opts && opts.abs) stockMoveRecord(p, wh, "set", nv);
+    else if (opts && opts.delta != null) stockMoveRecord(p, wh, "delta", Math.round(Number(opts.delta) * 100) / 100);
+    else stockMoveRecord(p, wh, "delta", Math.round((nv - old) * 100) / 100);
   }
 
   /* 🆕 بناء 196 (قاعدة المالك 18/10): الكتابة بقت بالمخزن المحدد بالظبط.
@@ -1976,9 +2017,9 @@
      صنف قديم بلا خريطة مخازن: الأساس = الإجمالي الحالي، والنتيجة نفس القيمة ✅ */
   function addStockAt(p, wh, v) {
     if (!p) return;
-    if (!p.stock || typeof p.stock !== "object") { setStockAt(p, wh, (Number(p.qty) || 0) + v); return; }
+    if (!p.stock || typeof p.stock !== "object") { setStockAt(p, wh, (Number(p.qty) || 0) + v, { delta: v }); return; }
     const raw = Object.prototype.hasOwnProperty.call(p.stock, wh) ? (Number(p.stock[wh]) || 0) : 0;
-    setStockAt(p, wh, raw + v);
+    setStockAt(p, wh, raw + v, { delta: v });
   }
 
   function loadData() {
@@ -2658,6 +2699,7 @@
     try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return null; }
   }
   function outboxDrop() {
+    try { stockMovesDrop(); } catch (e) { }
     const k = outboxKey(); if (!k) return;
     try { localStorage.removeItem(k); } catch (e) { }
   }
@@ -9660,7 +9702,7 @@ function saveSettings() {
     items.forEach((it) => {
       const pr = products.find((p) => p.id === it.id);
       if (pr) {
-        setStockAt(pr, wh, it.qty);
+        setStockAt(pr, wh, it.qty, { abs: true });
         pr.weightedAvgCost = avgPriceOf(pr);
       }
     });
@@ -10469,7 +10511,7 @@ function saveSettings() {
     plan.rows.forEach((r) => {
       const p = products.find((x) => Number(x.id) === Number(r.id));
       if (!p) return;
-      setStockAt(p, sh.wh, r.set);
+      setStockAt(p, sh.wh, r.set, { abs: true });
       if (!(Number(p.weightedAvgCost) > 0)) p.weightedAvgCost = avgPriceOf(p);
     });
     saveProducts();
