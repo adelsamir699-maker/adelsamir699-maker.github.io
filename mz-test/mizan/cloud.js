@@ -1857,7 +1857,7 @@
       var msg = String((e && (e.message || e.details || e.code)) || e || "");
       if (useV2 && /PGRST202|42883|could not find the function/i.test(msg)) W.v2Missing = true;
       var needsDirect = /too large|silent skip|PGRST202|42883|could not find the function|does not exist|404/i.test(msg);
-      if (atomic && !needsDirect) {
+      if ((atomic || chunks.length > 1) && !needsDirect) {
         try { syncFailed("rows_batch", e); } catch (x) { }
         settleBatch(waiters, {}, false);
         return;
