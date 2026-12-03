@@ -14678,9 +14678,17 @@ function saveSettings() {
     const byId = {};
     accounts.forEach(function (a) { if (a && a.id != null) byId[Number(a.id)] = a; });
     const canonByCode = {};
+    /* القانوني يفضّل حسابًا واصل للسحابة (مش متسخ جديد): السحابة بتفرض كودًا واحدًا
+       لكل شركة (unique) ⇒ حساب محلي جديد بنفس الكود هيترفض (409) ويتشال — فما نختاروش. */
+    const isDirtyNew = function (a) {
+      try { return typeof accountsDirty !== "undefined" && accountsDirty.has(Number(a && a.id)); } catch (e) { return false; }
+    };
     accounts.slice().sort(function (x, y) {
       const ax = (x && x.isActive === false) ? 1 : 0, ay = (y && y.isActive === false) ? 1 : 0;
-      return ax - ay || ((Number(x && x.id) || 0) - (Number(y && y.id) || 0));
+      if (ax !== ay) return ax - ay;
+      const dx = isDirtyNew(x) ? 1 : 0, dy = isDirtyNew(y) ? 1 : 0;
+      if (dx !== dy) return dx - dy;
+      return (Number(x && x.id) || 0) - (Number(y && y.id) || 0);
     }).forEach(function (a) {
       const c = String((a && a.code) || "").trim();
       if (c && !canonByCode[c]) canonByCode[c] = a;
@@ -14740,6 +14748,17 @@ function saveSettings() {
       if (stillUsed) return;
       const hasActiveChildren = accounts.some(function (a) { return a && a.isActive !== false && Number(a.parentId) === Number(dup.id); });
       if (hasActiveChildren) return;
+      if (isDirtyNew(dup)) {
+        /* المكرر لسه ما وصلش السحابة خالص (اتولد محلي والكود محجوز هناك) ⇒ رفعه
+           هيترفض 409 ويتشال بتوست بناء 312. الأهدى: نشيله محليًا من غير رفع —
+           السحابة عندها القانوني خلاص، وسطوره اتنقلت للقانوني فوق. */
+        const idx = (accounts || []).findIndex(function (x) { return x && Number(x.id) === Number(dup.id); });
+        if (idx >= 0) accounts.splice(idx, 1);
+        try { if (accountsSnap) accountsSnap.delete(Number(dup.id)); } catch (e) { }
+        try { accountsDirty.delete(Number(dup.id)); } catch (e) { }
+        deactivated++;
+        return;
+      }
       dup.isActive = false;
       try { accountsDirty.add(Number(dup.id)); } catch (e) { }
       deactivated++;
