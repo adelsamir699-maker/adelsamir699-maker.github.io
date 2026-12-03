@@ -9778,18 +9778,39 @@ function saveSettings() {
   /* ---- حذف صنف: مسموح فقط إذا كان رصيده صفر في كل المستودعات ---- */
   function deleteProduct(p) {
     if (!p) return;
-    let total = 0;
+    /* 🛡 إصلاح D3 (ملاحظة بوابة الاختبار): صنف رصيده كله مسجّل على اسم مخزن قديم
+       (اتغيّر اسمه) كان بيبقى **غير قابل للحذف للأبد** — شاشات الجرد ما بتعرفش
+       المخزن القديم، والحذف بيرفض أي رصيد. القاعدة الجديدة: الرصيد اللي في مخزن
+       موجود (أو عربية مندوب) بيمنع الحذف زي ما هو؛ الرصيد المعلّق على مخزن غير
+       موجود **بيتقال بالرقم والاسم في تأكيد الحذف** — مش بيتخفي. */
+    let total = 0, orphan = 0;
+    const orphanKeys = [];
+    const knownWh = new Set();
+    try { warehouseList().forEach((w) => knownWh.add(w)); } catch (e) { }
+    try { vanCarNames().forEach((w) => knownWh.add(w)); } catch (e) { }
     if (p.stock && typeof p.stock === "object") {
-      Object.keys(p.stock).forEach((k) => { total += Number(p.stock[k]) || 0; });
+      Object.keys(p.stock).forEach((k) => {
+        const v = Number(p.stock[k]) || 0;
+        if (knownWh.has(k)) total += v;
+        else { orphan += v; if (v) orphanKeys.push(k); }
+      });
     } else {
-      total = Number(p.qty) || 0;
+      const q = Number(p.qty) || 0;
+      const k = p.defaultWarehouse || "";
+      if (knownWh.size && !knownWh.has(k)) { orphan = q; if (q) orphanKeys.push(k || "غير معروف"); }
+      else total = q;
     }
     total = Math.round(total * 100) / 100;
+    orphan = Math.round(orphan * 100) / 100;
     if (total !== 0) {
       toast("لا يمكن حذف صنف له رصيد بالمخزن", "warning");
       return;
     }
-    const ok = confirm('هل تريد حذف الصنف "' + (p.nameAr || p.code) + '" نهائيًا؟\nالرصيد صفر والحذف لا يمكن التراجع عنه.');
+    const orphanNote = orphan > 0
+      ? ("\n⚠️ فيه " + orphan + " وحدة مسجّلة على مخزن قديم مش موجود في النظام (" + orphanKeys.join("، ") +
+         ") — مش ظاهرة في أي شاشة، وهتتشال مع الصنف.")
+      : "";
+    const ok = confirm('هل تريد حذف الصنف "' + (p.nameAr || p.code) + '" نهائيًا؟\nالرصيد صفر والحذف لا يمكن التراجع عنه.' + orphanNote);
     if (!ok) return;
     products = products.filter((x) => x.id !== p.id);
     saveProducts();
@@ -14525,6 +14546,39 @@ function saveSettings() {
     return out;
   }
 
+  /* 🛡 إصلاح D5 (ملاحظة بوابة الاختبار): صنف اتحذف من السحابة كان بيفضل ظاهر على
+     أي جهاز مفتوح للأبد (السحب بيمرّر أي صف محلي «لسه ما وصلش»). على **السحب الشامل**
+     بس (اللي بيرجّع كل الأصناف، مش نافذة زمنية) بنشيل الصفوف اللي السحابة مش فيه —
+     إلا لو عليه إنشاء/تعديل لسه في طابور الإرسال. النافذة الجزئية ما بتحذفش حاجة. */
+  function pruneDeletedProducts(merged, cloud) {
+    try {
+      const seen = new Set();
+      (cloud || []).forEach(function (c) { if (c && c.id != null) seen.add(Number(c.id)); });
+      if (!seen.size) return merged;
+      const pending = new Set();
+      try {
+        const o = outboxAll();
+        const q = o && o.products;
+        if (q && Array.isArray(q.i)) q.i.forEach(function (id) { pending.add(Number(id)); });
+      } catch (e) { }
+      const dropped = [];
+      const out = (merged || []).filter(function (r) {
+        if (!r || r.id == null) return true;
+        const id = Number(r.id);
+        if (seen.has(id) || pending.has(id)) return true;
+        dropped.push(r);
+        return false;
+      });
+      if (dropped.length) {
+        try {
+          toast("🗑️ اتشال من الجهاز " + dropped.length + " صنف محذوف من السحابة: " +
+            dropped.slice(0, 3).map(function (x) { return x.nameAr || x.code; }).join("، ") +
+            (dropped.length > 3 ? " وغيرها" : ""), "info");
+        } catch (e) { }
+      }
+      return out;
+    } catch (e) { return merged; }
+  }
   function mergePulled(cloudArr, localArr, sets, fixRow) {
     cloudArr = Array.isArray(cloudArr) ? cloudArr : [];
     localArr = Array.isArray(localArr) ? localArr : [];
@@ -15083,6 +15137,7 @@ function saveSettings() {
         rowsTotal += cloud.length;
         const sets = pullKeepSets(t.name);
         const m = mergePulled(cloud, t.get() || [], sets, t.fix);
+        if (t.name === "products" && full) { try { m.merged = pruneDeletedProducts(m.merged, cloud); } catch (e) { } }
         /* 🧱 بناء 260: أي صف قيد في النتيجة — حتى اللي عليه تعديل معلّق والمحلي بتاعه
            طالع من بناء قديم بيلحق السطور تحت `items` — لازم سطورُه تتلمّ ومجاميعه تتحسب،
            وإلا يفضل «مدين/دائن صفر» في «القيود اليومية» و«لا توجد حركات» في كشف الحساب. */
@@ -21180,6 +21235,16 @@ id: nextVoucherId(),
     wh.innerHTML = "";
     warehouseList().forEach((w) => { const o = document.createElement("option"); o.value = w; o.textContent = w; wh.appendChild(o); });
     wh.value = trip.loadWarehouse || vanMainWh();
+    /* 🛡 إصلاح D4: لو مخزن التحميل مش في القايمة (المندوب شايف عربيته بس) كانت
+       القايمة تفضل **فاضية** والتصفية تترفض بصمت لحد ما المستخدم يختار. */
+    if (!wh.value && wh.options.length) wh.value = wh.options[0].value;
+    try {
+      const lb = document.querySelector('label[for="vanSettleWh"]');
+      if (lb) {
+        const isCar = wh.value && vanCarNames().indexOf(wh.value) >= 0;
+        lb.textContent = isCar ? "باقي البضاعة هيفضل في العربية (مش بيرجع للمخزن)" : "باقي البضاعة يرجع إلى";
+      }
+    } catch (e) { }
     const tsel = $("#vanSettleTreasury");
     tsel.innerHTML = "";
     (treasury || []).forEach((t) => { if (t && t.type === "cash") { const o = document.createElement("option"); o.value = String(t.id); o.textContent = t.name; tsel.appendChild(o); } });
