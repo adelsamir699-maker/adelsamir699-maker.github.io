@@ -23525,7 +23525,7 @@ id: nextVoucherId(),
      اتفتح على شركتين كان بينقل أرضية الأولى للتانية (فجوات أرقام وخلوص نطاق بدري، مش تكرار).
      مفيش شركة معروفة (قبل الدخول) = المفتاح القديم زي ما كان. أول مرة لشركة: المفتاح القديم
      يتقرا بس لو ختم الحالة بتاع الجهاز = نفس الشركة، غير كده بيتتجاهل. */
-  function idFloorsOrg() { try { return String((window.DATA && DATA.orgId && DATA.orgId()) || ""); } catch (e) { return ""; } }
+  function idFloorsOrg() { try { return String((window.DATA && DATA.orgId && DATA.orgId()) || localStateOrg() || ""); } catch (e) { return ""; } }
   function idFloorsKey() { const org = idFloorsOrg(); return org ? LS_ID_FLOORS + ":" + org : LS_ID_FLOORS; }
   function idFloorsRaw() {
     try {
