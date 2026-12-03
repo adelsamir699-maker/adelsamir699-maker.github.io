@@ -14699,14 +14699,29 @@ function saveSettings() {
       const canon = c ? canonByCode[c] : null;
       if (canon && Number(canon.id) !== Number(a.id)) dupIdToCanon[Number(a.id)] = canon;
     });
-    let healDup = 0, healName = 0, healCode = 0, unresolved = 0, touchedEntries = 0;
+    let healDup = 0, healName = 0, healCode = 0, healMis = 0, unresolved = 0, touchedEntries = 0;
     journalEntries.forEach(function (e) {
       const lines = (e && Array.isArray(e.lines)) ? e.lines : null;
       if (!lines) return;
       let ch = false;
       lines.forEach(function (l) {
         const idNum = Number(l && l.accountId);
-        if (idNum > 0 && byId[idNum] && !dupIdToCanon[idNum]) return;   // سليم
+        if (idNum > 0 && byId[idNum] && !dupIdToCanon[idNum]) {
+          /* 🛡 الرقم بيحل على حساب، بس الكود والاسم المحفوظين على السطر بيشاورا على
+             حساب تاني ⇒ تصادم أرقام بين جهازين (نفس الرقم اتستخدم لحسابين مختلفين).
+             الشرط المزدوج (الكود + الاسم معًا) يمنع اللبس مع إعادة تسمية/ترميز مقصودة. */
+          const nm0 = String((l && l.accountName) || "").trim();
+          const m0 = nm0.match(/^(\d+(?:\.\d+)*)\s*[-–]\s*(.+)$/);
+          if (m0) {
+            const want = canonByCode[m0[1]];
+            if (want && Number(want.id) !== idNum && String(want.nameAr || "").trim() === m0[2].trim()) {
+              l.accountId = Number(want.id);
+              l.accountName = String(want.code || "") + " - " + String(want.nameAr || "");
+              healMis++; ch = true;
+            }
+          }
+          return;
+        }
         let target = null;
         if (idNum > 0 && dupIdToCanon[idNum]) { target = dupIdToCanon[idNum]; healDup++; }
         else if (!(idNum > 0 && byId[idNum])) {
@@ -14764,7 +14779,7 @@ function saveSettings() {
       deactivated++;
     });
     if (touchedEntries || deactivated) {
-      try { quietGuardWarn("acct:heal", "حارس الحسابات: سطور انتقلت من مكرر=" + healDup + "، بالكود=" + healCode + "، بالاسم=" + healName + "، بلا مطابق=" + unresolved + "، قيود اتعدلت=" + touchedEntries + "، حسابات مكررة اتعطّلت=" + deactivated); } catch (e) { }
+      try { quietGuardWarn("acct:heal", "حارس الحسابات: سطور انتقلت من مكرر=" + healDup + "، بالكود=" + healCode + "، بالاسم=" + healName + "، تصادم أرقام=" + healMis + "، بلا مطابق=" + unresolved + "، قيود اتعدلت=" + touchedEntries + "، حسابات مكررة اتعطّلت=" + deactivated); } catch (e) { }
       try { saveAccounts(); } catch (e) { }
       try { persistJournal(); } catch (e) { }
     } else if (unresolved) {
