@@ -1990,9 +1990,18 @@
       const uid = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + "-" + a.length;
       const m = { uid: uid, product_local_id: Number(p.id), wh: String(wh), kind: kind };
       if (kind === "set") m.value = amt; else m.delta = amt;
+      if (STOCK_DOC) { m.doc_type = STOCK_DOC.t; m.doc_ref = STOCK_DOC.r; }
       a.push(m);
       stockMovesSave(a);
     } catch (e) { }
+  }
+  /* 🧱 بناء 341: كل حركة مخزون بتتوسم بنوع المستند ورقمه (للمراجعة: أي فاتورة/مرتجع حرّك الصنف ده).
+     السيرفر القديم بيتجاهل الحقلين، والجديد بيخزّنهم في سجل الحركات. */
+  let STOCK_DOC = null;
+  function stockDocRun(t, ref, fn) {
+    const prev = STOCK_DOC;
+    STOCK_DOC = { t: String(t), r: String(ref == null ? "" : ref) };
+    try { return fn(); } finally { STOCK_DOC = prev; }
   }
   window.MIZAN_STOCK_MOVES = { get: stockMovesGet, remove: stockMovesRemove };
   function setStockAt(p, wh, v, opts) {
@@ -12644,7 +12653,7 @@ function saveSettings() {
 
     posItems.forEach((it) => {
       const p = products.find((x) => Number(x.id) === Number(it.productId));
-      if (p) addStockAt(p, warehouse, -it.qty);
+      if (p) stockDocRun("sale", invNo, () => addStockAt(p, warehouse, -it.qty));
     });
     saveProducts();
 
@@ -13432,7 +13441,7 @@ function saveSettings() {
       const oldQty = Number(p.qty) || 0;
       const price = Number(it.price) || 0;
       purchaseCostUpdate(p, price, oldQty);
-      addStockAt(p, warehouse, it.qty);
+      stockDocRun("purchase", invNo, () => addStockAt(p, warehouse, it.qty));
       p.purchasePrice = price;
       p.lastPurchasePrice = price;           // «آخر سعر شراء» = سعر آخر فاتورة دايمًا
     });
@@ -14971,7 +14980,7 @@ function saveSettings() {
     // 1) المخزون: فاتورة بيع → الكميات ترجع، فاتورة شراء → الكميات تتنقص
     items.forEach((it) => {
       const p = products.find((x) => Number(x.id) === Number(it.productId));
-      if (p) addStockAt(p, wh, isSales ? (Number(it.qty) || 0) : -(Number(it.qty) || 0));
+      if (p) stockDocRun((isSales ? "sale" : "purchase") + "_delete", num, () => addStockAt(p, wh, isSales ? (Number(it.qty) || 0) : -(Number(it.qty) || 0)));
     });
     saveProducts();
     // 2) الأثر المالي
@@ -15313,7 +15322,7 @@ function saveSettings() {
 
     /* 1) المخزون: بنفس حرف الحذف الكامل (L12801): بيع ⇒ الكمية تترجع (لعربيته لو فاتورة سيارة) */
     const prod = products.find((x) => Number(x.id) === Number(it.productId));
-    if (prod) addStockAt(prod, wh, Number(it.qty) || 0);
+    if (prod) stockDocRun("sale_line_delete", num, () => addStockAt(prod, wh, Number(it.qty) || 0));
     if (prod) saveProducts();
 
     /* 2) القيد القديم يتراجع كله الأول (بنية نفس مفتاح refId — إزالة قبل الكتابة) */
@@ -16201,7 +16210,7 @@ function saveSettings() {
     // 1) المخزون عكسي: مرتجع البيع بيرجّع الكمية للمخزن، ومرتجع المشتريات بينقصها
     items.forEach((it) => {
       const p = products.find((x) => Number(x.id) === Number(it.productId));
-      if (p) addStockAt(p, wh, isSales ? (Number(it.qty) || 0) : -(Number(it.qty) || 0));
+      if (p) stockDocRun((isSales ? "sale" : "purchase") + "_return", no, () => addStockAt(p, wh, isSales ? (Number(it.qty) || 0) : -(Number(it.qty) || 0)));
     });
     saveProducts();
 
@@ -16331,7 +16340,7 @@ id: nextVoucherId(),
     // 1) عكس المخزون
     items.forEach((it) => {
       const p = products.find((x) => Number(x.id) === Number(it.productId));
-      if (p) addStockAt(p, wh, isSales ? -(Number(it.qty) || 0) : (Number(it.qty) || 0));
+      if (p) stockDocRun((isSales ? "sale" : "purchase") + "_return_delete", String(r.returnNo || r.returnNumber || r.id), () => addStockAt(p, wh, isSales ? -(Number(it.qty) || 0) : (Number(it.qty) || 0)));
     });
     saveProducts();
     // 2) عكس التسوية (بناء 172: ممكن تكون مختلطة كاش + رصيد)
@@ -20641,7 +20650,7 @@ id: nextVoucherId(),
     // خصم مخزون السيارة
     posItems.forEach((it) => {
       const p = products.find((x) => Number(x.id) === Number(it.productId));
-      if (p) addStockAt(p, car, -it.qty);
+      if (p) stockDocRun("van_sale", invNo, () => addStockAt(p, car, -it.qty));
     });
     saveProducts();
     sales.push(invoice);
