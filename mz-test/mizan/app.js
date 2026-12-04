@@ -11286,8 +11286,8 @@ function saveSettings() {
       const cur = String(fld.value || "").trim();
       if (!cur) return;
       if (!invoiceNoTaken("sale", cur, 0)) return;
-      const d = document.getElementById("dtpDate");
-      invNextFreeNumber("sale", (d && d.value) || todayISO(), "txtInvoiceNo");
+      /* 🧱 بناء 350: الرقم على اليوم الفعلي — تاريخ الفاتورة المعدّل ما يدخلش في الترقيم. */
+      invNextFreeNumber("sale", todayISO(), "txtInvoiceNo");
     } catch (e) { }
   }
 
