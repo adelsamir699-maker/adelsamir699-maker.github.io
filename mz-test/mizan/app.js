@@ -29473,7 +29473,12 @@ id: nextVoucherId(),
     try { settings.backupLast = iso; } catch (e) { }
     try {
       var o = Object.assign({}, (DATA.org && DATA.org()) || {});
-      o.invoice_fields = Object.assign({}, (o.invoice_fields || {}), {
+      /* ⚠️ الدمج لازم يحافظ على باقي مفاتيح invoice_fields (اسم/عنوان/هاتف/رقم ضريبي/شريط ما بعد الحفظ).
+         صف المؤسسة ممكن ما يكونش محمّل في الذاكرة ⇒ ندمج كمان مع المرآة المحلية قبل الكتابة. */
+      var base = {};
+      try { if (settings && settings.invFields && typeof settings.invFields === "object") base = Object.assign(base, settings.invFields); } catch (e) { }
+      if (o.invoice_fields && typeof o.invoice_fields === "object") base = Object.assign(base, o.invoice_fields);
+      o.invoice_fields = Object.assign({}, base, {
         backup_last: iso, backup_period: backupPeriodNow()
       });
       var safe = settSafePayload("c");
@@ -29482,7 +29487,7 @@ id: nextVoucherId(),
         DATA.saveClientSett(safe.payload).catch(function () { });
       }
     } catch (e) { }
-    renderBackupReminder();
+    try { fillBackupReminderUi(); } catch (e) { renderBackupReminder(); }
   }
 
   // ================== نسخة احتياطية واستعادة للعميل (شركته فقط) ==================
