@@ -28600,6 +28600,7 @@ id: nextVoucherId(),
     } catch (e) { }
     /* 🧱 بناء 353: تعبئة اختيار التذكير + تاريخ آخر نسخة + إظهار/إخفاء الشريط */
     try { fillBackupReminderUi(); } catch (e) { }
+    try { loadBackupReminderState(); } catch (e) { }
     const p = settPayload(prefix);
     const org = (p && p.org) || {};
     // 🛡 بناء 316 (بند #21): حمولة السحابة الناقصة/الفشل ما تفرّغش بيانات المنشأة.
@@ -31936,6 +31937,7 @@ const pwEye = document.getElementById("btnShowPass");
         // التسمية بتيجي من roleLabel، والمصدر الموثوق = mizan_access لو الـ profile ناقص.
         var meRow = (p && p.role) ? p : ((DATA.accessInfo ? DATA.accessInfo() : null) || p);
         setUserInfo("👤 " + (p && p.full_name ? p.full_name : DATA.email()) + " | الصلاحية: " + roleLabel(meRow));
+        try { loadBackupReminderState(); } catch (e) { }
         setDbStatus("🟢 متصل بالسحابة");
         stage("جاري التحميل: فتح لوحة البيانات...");
         hideScreens();
