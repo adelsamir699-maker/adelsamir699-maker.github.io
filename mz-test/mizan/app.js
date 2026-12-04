@@ -29549,6 +29549,12 @@ id: nextVoucherId(),
             var invRow = (r.data[0].invoice_fields && typeof r.data[0].invoice_fields === "object") ? r.data[0].invoice_fields : null;
             INV_ROW_CACHE = invRow || {};
             if (invRow) bkpState = invRow;
+            try {
+              if (typeof initTreasurySubAccounts === "function" && initTreasurySubAccounts()) {
+                try { renderDashboard(); } catch (e1) { }
+                try { renderTreasury(); } catch (e2) { }
+              }
+            } catch (e0) { }
           }
           try { fillBackupReminderUi(); } catch (e) { }
           return bkpState;
