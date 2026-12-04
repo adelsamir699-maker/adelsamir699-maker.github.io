@@ -9,7 +9,7 @@
  */
 "use strict";
 
-const SW_VERSION = "350";
+const SW_VERSION = "351";
 
 self.addEventListener("install", (event) => {
   // من غير انتظار: فعّل النسخة الجديدة فورًا
