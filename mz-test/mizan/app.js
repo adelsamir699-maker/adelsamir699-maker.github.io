@@ -6361,6 +6361,7 @@ function saveSettings() {
 
   let dashboardLazyDirty = false;
   function renderDashboard(force) {
+    try { initTreasurySubAccounts(); } catch (e) { }
     const dashView = document.getElementById("viewDashboard");
     if (!force && dashView && dashView.hidden) { dashboardLazyDirty = true; return; }
     dashboardLazyDirty = false;
@@ -6376,10 +6377,10 @@ function saveSettings() {
     const purToday = purchases.filter((p) => isToday(p.invoiceDate)).reduce((m, p) => m + (p.grandTotal || 0), 0) - retPurToday;
     const expToday = vouchers.filter((v) => v.type === "out" && isToday(v.date) && !isMoveVoucher(v)).reduce((m, v) => m + (v.amount || 0), 0);
     const revToday = vouchers.filter((v) => v.type === "in" && isToday(v.date) && !isMoveVoucher(v)).reduce((m, v) => m + (v.amount || 0), 0);
-    const treTotal = treasury.reduce((m, t) => m + (t.balance || 0), 0);
+    const treTotal = treasury.reduce((m, t) => m + treasuryBalance(t), 0);
     // 🧾 بناء 190 (طلب المالك 19/10): تفصيل أرصدة الأموال — النقدية لوحدها بغض النظر عن
     // المحافظ/إنستا باي، وكل واحد رصيد مستقل، والشيكات (لسه تحت التحصيل) سطر لوحده.
-    const kSum = (ty) => Math.round(treasury.filter((t) => t.type === ty).reduce((m, t) => m + (Number(t.balance) || 0), 0) * 100) / 100;
+    const kSum = (ty) => Math.round(treasury.filter((t) => t.type === ty).reduce((m, t) => m + treasuryBalance(t), 0) * 100) / 100;
     const kCash = kSum("cash"), kBank = kSum("bank"), kWallet = kSum("wallet"), kInsta = kSum("instapay");
     const kChecks = Math.round((Array.isArray(checks) ? checks : [])
       .filter((c) => c && c.status === "pending" && c.direction !== "out")
@@ -17147,6 +17148,7 @@ id: nextVoucherId(),
   }
 
   function renderTreasury() {
+    try { initTreasurySubAccounts(); } catch (e) { }
     const tbody = $("#dgvTreasury tbody");
     tbody.innerHTML = "";
     // 🚫 بناء 226: الأرصدة السالبة القديمة **تُترك كما هي** (قرار المالك) — تنبيه واضح بس.
@@ -17176,7 +17178,7 @@ id: nextVoucherId(),
           '<td>' + esc(t.name) + '</td>' +
           '<td>' + typeName + '</td>' +
           '<td>' + esc(t.accountNo || (t.type === "bank" ? "—" : t.type === "wallet" ? (t.phone || "—") : "—")) + '</td>' +
-          '<td class="' + (t.balance > 0 ? "balance-debit" : "balance-credit") + '">' + fmt(t.balance) + ' ج.م</td>' +
+          '<td class="' + (treasuryBalance(t) > 0 ? "balance-debit" : "balance-credit") + '">' + fmt(treasuryBalance(t)) + ' ج.م</td>' +
           amtTd(tTotals.in, "in") +
           amtTd(tTotals.out, "out") +
           '<td class="cell-actions"><button class="btn small blue" type="button" data-act="edit">✏️</button></td>';
@@ -22875,7 +22877,7 @@ id: nextVoucherId(),
   // مشروطًا بـ Number(parentId) !== 0 — و parent_id في الشركات كلها null ⇒ Number(null)===0 ⇒
   // الاحتياطي كان ميت ⇒ الدالة بترجع null ⇒ invoiceJrnPlan يرد {error:"cash"} ⇒ **الترحيل بيتلغى**.
   // الإصلاح: الكود بالحرف ⇒ نسخة الكود بلا نقاط ⇒ بالاسم (بلا شرط parentId)، وإلا لا يوجد حساب مطابق.
-  function accForTreasuryAcc(t) {
+  function treasuryParentAcc(t) {
     // 🧾 بناء 190: «إنستا باي» بترحّل على حساب البنوك (1.1.2) — رصيدها المنفصل في اللوحة
     // محسوب من نوع الخزينة نفسه، فالمركز المالي/الدليل يفضلوا بسيطين.
     const byCode = { cash: "1.1.1", bank: "1.1.2", instapay: "1.1.2", wallet: "1.1.3" };
@@ -22893,6 +22895,92 @@ id: nextVoucherId(),
     return accounts.find((x) => x && x.isActive && String(x.code || "") === "111") || null;
   }
 
+  /* 🧱 بناء 355 (اختيار Adel A): كل خزينة ليها حساب فرعي تحت حساب نوعها،
+     والترحيل والرصيد بيقروا من الدليل. مقفولة بمفتاح المؤسسة `treasury_subacc`
+     لحد ما يتوافق على ترحيل المؤسسات القديمة — من غير المفتاح السلوك زي ما هو بالحرف. */
+  function treasurySubOn() {
+    try {
+      var pick = [
+        (typeof bkpState !== "undefined" && bkpState && typeof bkpState === "object") ? bkpState : null,
+        (typeof csetData !== "undefined" && csetData && csetData.org && csetData.org.invoice_fields) ? csetData.org.invoice_fields : null,
+        (typeof INV_ROW_CACHE !== "undefined" && INV_ROW_CACHE && typeof INV_ROW_CACHE === "object") ? INV_ROW_CACHE : null,
+        (typeof settings !== "undefined" && settings && settings.invFields) ? settings.invFields : null
+      ];
+      for (var i = 0; i < pick.length; i++) {
+        var o = pick[i];
+        if (o && o.treasury_subacc !== undefined && o.treasury_subacc !== null) {
+          var v = o.treasury_subacc;
+          return v === true || v === "true" || v === 1 || v === "1";
+        }
+      }
+    } catch (e) { }
+    return false;
+  }
+  // حساب الخزينة الفرعي (كود ثابت: كود النوع + "." + رقم الخزينة)
+  function ensureTreasuryAcc(t) {
+    var parent = treasuryParentAcc(t);
+    if (!parent) return null;
+    var code = String(parent.code) + "." + String(t.id);
+    var a = accounts.find(function (x) { return x && String(x.code) === code; });
+    if (a) return a.isActive === false ? parent : a;
+    a = {
+      id: nextAccountId(), code: code, nameAr: String(t.name || "خزينة"),
+      type: "asset", parentId: parent.id, openingBalance: 0, isActive: true
+    };
+    accounts.push(a);
+    try { saveAccounts(); } catch (e) { }
+    return a;
+  }
+  // الحساب اللي بيترحل عليه الخزينة: الفرعي لو المفتاح شغال، وإلا حساب النوع
+  function accForTreasuryAcc(t) {
+    if (t && treasurySubOn()) {
+      try {
+        var sub = ensureTreasuryAcc(t);
+        if (sub) return sub;
+      } catch (e) { }
+    }
+    return treasuryParentAcc(t);
+  }
+  // رصيد الخزينة للعرض: من الدليل لو المفتاح شغال، وإلا الرصيد المخزن
+  function treasuryBalance(t) {
+    if (!t) return 0;
+    if (treasurySubOn()) {
+      try {
+        var a = ensureTreasuryAcc(t);
+        if (a) return round2(journalBalance(a));
+      } catch (e) { }
+    }
+    return round2(Number(t.balance) || 0);
+  }
+  /* تسوية افتتاحية مرة واحدة: نقل رصيد الخزينة المخزن من حساب النوع
+     لحسابها الفرعي — بدونها الفرعي يبدأ صفر والرصيد يختفي من الشاشة. */
+  function carryTreasuryToSub(t) {
+    if (!t || !treasurySubOn()) return null;
+    var sub = ensureTreasuryAcc(t), parent = treasuryParentAcc(t);
+    if (!sub || !parent || Number(sub.id) === Number(parent.id)) return null;
+    var key = "TACC:" + t.id;
+    if ((journalEntries || []).some(function (j) { return j && String(j.refId || "") === key; })) return null;
+    var bal = round2(Number(t.balance) || 0);
+    if (!bal) return null;
+    var lines = bal > 0
+      ? [{ accountId: Number(sub.id), debit: bal, credit: 0 }, { accountId: Number(parent.id), debit: 0, credit: bal }]
+      : [{ accountId: Number(sub.id), debit: 0, credit: -bal }, { accountId: Number(parent.id), debit: -bal, credit: 0 }];
+    var j = {
+      id: nextJournalId(), number: jrnNo(), date: todayISO(),
+      desc: "تسوية افتتاحية — " + (t.name || "خزينة") + " — " + fmt(Math.abs(bal)) + " ج.م",
+      ref: "تسوية خزينة", refType: "تسوية خزينة", refId: key, lines: lines
+    };
+    try { settleJrnLines(j.lines, 1); } catch (e) { }
+    journalEntries.push(j);
+    try { persistJournal(); saveAccounts(); } catch (e) { }
+    return j;
+  }
+  function initTreasurySubAccounts() {
+    if (!treasurySubOn()) return 0;
+    var n = 0;
+    try { (treasury || []).forEach(function (t) { if (carryTreasuryToSub(t)) n++; }); } catch (e) { }
+    return n;
+  }
   // قائمة خزائن بملصق الرصيد، والنقدية أولًا (المفضل) ثم البنوك فالمحافظ
   function fillTreasurySelect(selId, labelMainCash) {
     const el = $(selId);
@@ -22928,9 +23016,9 @@ id: nextVoucherId(),
 
   // الحسابات التانية اللي فيها فلوس (بالترتيب النزولي) + إجمالي أرصدة كل الحسابات
   function fundedAccounts(excludeId, limit) {
-    const rows = treasury.filter((t) => Number(t.id) !== Number(excludeId) && round2(t.balance) > 0);
-    rows.sort((a, b) => round2(b.balance) - round2(a.balance));
-    const total = treasury.reduce((s, t) => s + round2(t.balance), 0);
+    const rows = treasury.filter((t) => Number(t.id) !== Number(excludeId) && round2(treasuryBalance(t)) > 0);
+    rows.sort((a, b) => round2(treasuryBalance(b)) - round2(treasuryBalance(a)));
+    const total = treasury.reduce((s, t) => s + round2(treasuryBalance(t)), 0);
     return { list: rows.slice(0, limit || 3), others: rows.length, total: round2(total) };
   }
 
