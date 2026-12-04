@@ -29406,7 +29406,10 @@ id: nextVoucherId(),
         const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = "mizan-backup-" + todayISO() + ".json";
+        // بناء 352c: اسم الملف = اسم الشركة + تاريخ التنزيل (مثال: CompanyName_2026-12-04.json)
+        const orgNm = (((pack.org && (pack.org.name || pack.org.org_name)) || (settings && settings.orgName) || "mizan") + "")
+          .replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim() || "mizan";
+        a.download = orgNm + "_" + todayISO() + ".json";
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         addActivity("نسخ احتياطي", "تصدير نسخة احتياطية من بيانات مؤسستي");
