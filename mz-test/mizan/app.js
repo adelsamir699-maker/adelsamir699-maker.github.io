@@ -1422,6 +1422,15 @@
       }
       syncTreasuryItemToSett(tr);
     });
+    /* 🧱 بناء 360: بعد ما جداول الحركة تنزل ويُعاد حساب أرصدة الخزائن، ده أنسب
+       وقت لترحيل التسوية الافتتاحية للحسابات الفرعية (كان بيحصل قبل كده
+       والجداول لسه ناقصة ⇒ التسوية ما كانتش بتترحّل). */
+    try {
+      if (!window.__taccBusy && treasurySubOn() && treasuryMoversReady()) {
+        window.__taccBusy = true;
+        try { initTreasurySubAccounts(); } finally { window.__taccBusy = false; }
+      }
+    } catch (e) { }
     return saveTreasury();
   }
 
