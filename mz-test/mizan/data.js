@@ -1166,6 +1166,11 @@ function changeMyPassword(oldPass, newPass) {
   }
   // نسخة احتياطية للعميل: بيانات شركته فقط (كل الجداول)
   function clientExport() {
+    /* بناء 352d: النسخة السحابية الحقيقية (بيانات الشركة بس) في cloud.js — لازم تُقدَّم على
+       استدعاء RPC القديم اللي مش موجود على السحابة (كان بيرجّع خطأ وصاحب الشركة ما يقدرش ينزّل). */
+    if (window.CLOUD && typeof window.CLOUD.clientExport === "function") {
+      return Promise.resolve().then(function () { return window.CLOUD.clientExport(); });
+    }
     return sb.rpc("mizan_client_export").then(function (r) {
       if (r.error) throw r.error;
       return r.data || null;
