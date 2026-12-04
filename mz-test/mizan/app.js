@@ -22964,31 +22964,56 @@ id: nextVoucherId(),
     }
     return round2(Number(t.balance) || 0);
   }
-  /* تسوية افتتاحية مرة واحدة: نقل رصيد الخزينة المخزن من حساب النوع
-     لحسابها الفرعي — بدونها الفرعي يبدأ صفر والرصيد يختفي من الشاشة. */
+  /* تسوية افتتاحية مرة واحدة لكل حساب نوع: رصيد الدليل (الحقيقة) بيتوزّع على
+     خزائن نفس الحساب بنسبة رصيد مستندات كل خزينة، فالحساب الأب بيقفل على صفر
+     ومجموع الفرعية = رصيد الدليل بالحرف. */
   function carryTreasuryToSub(t) {
     if (!t || !treasurySubOn()) return null;
     var sub = ensureTreasuryAcc(t), parent = treasuryParentAcc(t);
     if (!sub || !parent || Number(sub.id) === Number(parent.id)) return null;
-    var key = "TACC:" + t.id;
-    if ((journalEntries || []).some(function (j) { return j && String(j.refId || "") === key; })) return null;
-    /* 🧱 بناء 358: ممنوع الترحيل قبل ما جداول الحركة تنزل كاملة، وإلا الرصيد
-       المقروء صفر أو ناقص ⇒ تسوية غلط. */
     try { if (typeof treasuryMoversReady === "function" && !treasuryMoversReady()) return null; } catch (e) { }
-    var bal = round2(Number(t.balance) || 0);
-    if (!bal) return null;
-    var lines = bal > 0
-      ? [{ accountId: Number(sub.id), debit: bal, credit: 0 }, { accountId: Number(parent.id), debit: 0, credit: bal }]
-      : [{ accountId: Number(sub.id), debit: 0, credit: -bal }, { accountId: Number(parent.id), debit: -bal, credit: 0 }];
-    var j = {
-      id: nextJournalId(), number: jrnNo(), date: todayISO(),
-      desc: "تسوية افتتاحية — " + (t.name || "خزينة") + " — " + fmt(Math.abs(bal)) + " ج.م",
-      ref: "تسوية خزينة", refType: "تسوية خزينة", refId: key, lines: lines
-    };
-    try { settleJrnLines(j.lines, 1); } catch (e) { }
-    journalEntries.push(j);
-    try { persistJournal(); saveAccounts(); } catch (e) { }
-    return j;
+    var sibs = (treasury || []).filter(function (x) {
+      if (!x) return false;
+      var p2 = null;
+      try { p2 = treasuryParentAcc(x); } catch (e) { p2 = null; }
+      return p2 && Number(p2.id) === Number(parent.id);
+    });
+    if (!sibs.length) return null;
+    var done = (journalEntries || []).some(function (j) {
+      return j && String(j.refId || "").indexOf("TACC:") === 0 &&
+        sibs.some(function (x) { return String(j.refId) === "TACC:" + x.id; });
+    });
+    if (done) return null;
+    var pool = round2(journalBalance(parent));
+    if (!pool) return null;
+    var weights = sibs.map(function (x) { return round2(Number(x.balance) || 0); });
+    var totalW = round2(weights.reduce(function (a, b) { return a + b; }, 0));
+    var shares = sibs.map(function (x, i) {
+      if (!totalW) return i === 0 ? pool : 0;
+      return round2(pool * weights[i] / totalW);
+    });
+    var diff = round2(pool - shares.reduce(function (a, b) { return a + b; }, 0));
+    if (diff) shares[shares.length - 1] = round2(shares[shares.length - 1] + diff);
+    var made = [];
+    sibs.forEach(function (x, i) {
+      var amt = shares[i];
+      if (!amt) return;
+      var s2 = ensureTreasuryAcc(x);
+      if (!s2 || Number(s2.id) === Number(parent.id)) return;
+      var lines = amt > 0
+        ? [{ accountId: Number(s2.id), debit: amt, credit: 0 }, { accountId: Number(parent.id), debit: 0, credit: amt }]
+        : [{ accountId: Number(s2.id), debit: 0, credit: -amt }, { accountId: Number(parent.id), debit: -amt, credit: 0 }];
+      var j = {
+        id: nextJournalId(), number: jrnNo(), date: todayISO(),
+        desc: "تسوية افتتاحية — " + (x.name || "خزينة") + " — " + fmt(Math.abs(amt)) + " ج.م",
+        ref: "تسوية خزينة", refType: "تسوية خزينة", refId: "TACC:" + x.id, lines: lines
+      };
+      try { settleJrnLines(j.lines, 1); } catch (e) { }
+      journalEntries.push(j);
+      made.push(j);
+    });
+    if (made.length) { try { persistJournal(); saveAccounts(); } catch (e) { } }
+    return made.length ? made[0] : null;
   }
   function initTreasurySubAccounts() {
     if (!treasurySubOn()) return 0;
