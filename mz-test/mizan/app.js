@@ -29507,6 +29507,9 @@ id: nextVoucherId(),
       /* ⚠️ الدمج لازم يحافظ على باقي مفاتيح invoice_fields (اسم/عنوان/هاتف/رقم ضريبي/شريط ما بعد الحفظ).
          صف المؤسسة ممكن ما يكونش محمّل في الذاكرة ⇒ ندمج كمان مع المرآة المحلية قبل الكتابة. */
       var base = {};
+      /* الأساس = اللي في صف المؤسسة نفسه (bkpState مقروء من السحابة) — يضمن إننا مش بنمسح
+         أي مفتاح تاني من invoice_fields لو النسخة المحلية فاضية. */
+      if (bkpState && typeof bkpState === "object") base = Object.assign(base, bkpState);
       try { if (settings && settings.invFields && typeof settings.invFields === "object") base = Object.assign(base, settings.invFields); } catch (e) { }
       if (o.invoice_fields && typeof o.invoice_fields === "object") base = Object.assign(base, o.invoice_fields);
       o.invoice_fields = Object.assign({}, base, {
