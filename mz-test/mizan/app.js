@@ -4434,6 +4434,57 @@ function saveSettings() {
     } catch (e) { return AUTO_PRINT_SALE_DEFAULT; }
   }
 
+  /* ========== 🧱 بناء 350: شريط بعد الحفظ (طباعة / واتس / تم) ==========
+     قرار المالك 04/12: بعد حفظ الفاتورة يظهر شريط فيه «طباعة / واتس / تم» بدل ما
+     الطباعة تفتح لوحدها، والاختيار بيتقفل/يتفتح من «إعدادات مؤسستك».
+     القيمة الخام في organizations.invoice_fields.post_save_bar — بلا أي ترقية SQL. */
+  const POST_SAVE_BAR_DEFAULT = true;
+  let postSaveBarInv = null;
+
+  function postSaveBarOn() {
+    try {
+      const norm = (v) => (v === false || v === "false" || v === 0 || v === "0") ? false
+        : (v === true || v === "true" || v === 1 || v === "1") ? true : undefined;
+      let raw = orgSettValue("invoice_fields", null);
+      if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch (e) { raw = null; } }
+      if (raw && typeof raw === "object") {
+        const v = norm(raw.post_save_bar);
+        if (v !== undefined) return v;
+      }
+      const sv = norm(settings && settings.postSaveBar);
+      if (sv !== undefined) return sv;
+      return POST_SAVE_BAR_DEFAULT;
+    } catch (e) { return POST_SAVE_BAR_DEFAULT; }
+  }
+
+  function hidePostSaveBar() {
+    postSaveBarInv = null;
+    const b = $("#postSaveBar");
+    if (b) b.hidden = true;
+  }
+
+  function showPostSaveBar(inv) {
+    const b = $("#postSaveBar");
+    if (!b || !inv) return;
+    postSaveBarInv = inv;
+    const m = $("#postSaveMsg");
+    if (m) m.textContent = "🧾 تم حفظ الفاتورة " + (inv.invoiceNumber || "") + " — " + fmt(inv.grandTotal != null ? inv.grandTotal : 0) + " ج.م";
+    if (!b.dataset.bound) {
+      b.dataset.bound = "1";
+      const bp = $("#btnPostSavePrint"), bw = $("#btnPostSaveWa"), bd = $("#btnPostSaveDone");
+      if (bp) bp.addEventListener("click", () => {
+        try { if (postSaveBarInv) printInvoice(postSaveBarInv); }
+        catch (e) { toast("⚠️ الطباعة فشلت — تقدر تطبعها من «استعلام الفواتير».", "warning"); }
+      });
+      if (bw) bw.addEventListener("click", () => {
+        try { if (postSaveBarInv) shareInvoicePdf(postSaveBarInv); }
+        catch (e) { toast("⚠️ مشاركة الواتس فشلت — تقدر تشاركها من «استعلام الفواتير».", "warning"); }
+      });
+      if (bd) bd.addEventListener("click", () => { hidePostSaveBar(); try { flashCenter("✅ تمام"); } catch (e) { } });
+    }
+    b.hidden = false;
+  }
+
   /* ========== 🆕 بناء 180: «تعديل سعر الصنف وقت فاتورة البيع» ==========
      اختيار صاحب الشركة في «إعدادات مؤسستك»، بيتخزّن خامًًا جوّه نفس الحقل jsonb
      organizations.invoice_fields (مفتاح price_edit) — بلا أي ترقية SQL. والاختيار
@@ -13070,7 +13121,12 @@ function saveSettings() {
     /* 🧱 بناء 257 (بند #9): فشل الطباعة كان بيوقف `posNewInvoice()` ⇒ النموذج يفضل بنفس الرقم
        المحفوظ وضغطة تانية تحفظ نسخة تانية. الطباعة آخر خطوة وما ينفعش تمنع التصفير. */
     try {
-      if (autoPrintSaleInvoice()) printInvoice(invoice);
+      /* 🧱 بناء 350: لو شريط «طباعة / واتس / تم» مفعّل، الشريط هو اللي يظهر بعد الحفظ
+         (والطباعة ما تفتحش لوحدها). لو مقفول، السلوك القديم زي ما هو. */
+      if (postSaveBarOn()) {
+        showPostSaveBar(invoice);
+        flashCenter("🧾 تم حفظ الفاتورة " + invoice.invoiceNumber + " بنجاح");
+      } else if (autoPrintSaleInvoice()) printInvoice(invoice);
       else flashCenter("🧾 تم حفظ الفاتورة " + invoice.invoiceNumber + " بنجاح");
     } catch (e) {
       console.error("printInvoice:", e);
@@ -28585,6 +28641,9 @@ id: nextVoucherId(),
     // 🆕 T3: اختيار «اطبع فاتورة المبيعات أوتوماتيك؟» (القيمة الخام جوه invoice_fields)
     const apEl = settFieldEl(prefix, "setAutoPrintSale");
     if (apEl) apEl.value = autoPrintSaleInvoice() ? "1" : "0";
+    // 🧱 بناء 350: «شريط طباعة / واتس / تم بعد الحفظ؟»
+    const psEl = settFieldEl(prefix, "setPostSaveBar");
+    if (psEl) psEl.value = postSaveBarOn() ? "1" : "0";
     // 🆕 بناء 180: «تعديل سعر الصنف وقت فاتورة البيع؟» (القيمة الخام جوه invoice_fields كمان)
     const peEl = settFieldEl(prefix, "setPriceEdit");
     if (peEl) peEl.value = priceEditAllowed() ? "1" : "0";
@@ -28637,6 +28696,16 @@ id: nextVoucherId(),
     } else if (prevAutoPrint !== undefined) {
       org.invoice_fields.auto_print_sale = prevAutoPrint;
     }
+    // 🧱 بناء 350: «شريط طباعة / واتس / تم بعد الحفظ؟»
+    const prevPostSaveBar = (org.invoice_fields && typeof org.invoice_fields === "object")
+      ? org.invoice_fields.post_save_bar : undefined;
+    const psSelRaw = v("setPostSaveBar");
+    if (psSelRaw !== null) {
+      org.invoice_fields.post_save_bar = (psSelRaw === "1");
+      try { settings.postSaveBar = org.invoice_fields.post_save_bar; } catch (e) { }
+    } else if (prevPostSaveBar !== undefined) {
+      org.invoice_fields.post_save_bar = prevPostSaveBar;
+    }
     // 🆕 بناء 180: «تعديل سعر الصنف وقت فاتورة البيع؟» (يبقى خام: normalizeInvFields ما بيعرفوش)
     const peSelRaw = v("setPriceEdit");
     if (peSelRaw !== null) {
@@ -28666,6 +28735,11 @@ id: nextVoucherId(),
       settings.autoPrintSale = !(ap === false || ap === "false" || ap === 0 || ap === "0");
     }
     // 🆕 بناء 180: مرآة محلية لاختيار «تعديل سعر الصنف وقت فاتورة البيع؟»
+    // 🧱 بناء 350: مرآة محلية لاختيار شريط ما بعد الحفظ
+    if (org.invoice_fields && org.invoice_fields.post_save_bar !== undefined) {
+      const pb = org.invoice_fields.post_save_bar;
+      settings.postSaveBar = !(pb === false || pb === "false" || pb === 0 || pb === "0");
+    }
     if (org.invoice_fields && org.invoice_fields.price_edit !== undefined) {
       const pe = org.invoice_fields.price_edit;
       settings.priceEdit = (pe === true || pe === "true" || pe === 1 || pe === "1");
@@ -30932,12 +31006,17 @@ id: nextVoucherId(),
     $("#btnInvDelLineClose").addEventListener("click", () => hideModal("mInvDelLine"));
     $("#btnInvActClose").addEventListener("click", () => hideModal("mInvActions"));
 
-    /* 🆕 (المهمة المزدوجة) لو غيّر المستخدم تاريخ الفاتورة، يتولّد رقم جديد بنفس التاريخ
-       (الرقم بيحمل التاريخ وهو بصمة اليوم) — بشرط إن الرقم الحالي بنفس شكل النوع. */
+    /* 🧱 بناء 350 (قرار المالك 04/12): تاريخ الفاتورة بقى ظاهر وقابل للتعديل،
+       لكن **رقم الفاتورة ما بيتغيّرش** لما التاريخ يتغيّر — الرقم بيفضل محمول
+       على اليوم الفعلي اللي اتولد فيه من `posNewInvoice()`. (كان قبل كده بيعيد
+       توليد الرقم بتاريخ الفاتورة، فكان ممكن يتغيّر رقم فاتورة اتسجلت.) */
     const dtpDateEl = $("#dtpDate");
     if (dtpDateEl) dtpDateEl.addEventListener("change", () => {
-      const p = invParseNew2($("#txtInvoiceNo").value) || invParseNew($("#txtInvoiceNo").value);
-      if (p && p.digit === "2") invNextFreeNumber("sale", $("#dtpDate").value || todayISO(), "txtInvoiceNo");
+      try {
+        const d = String(dtpDateEl.value || "");
+        if (!d) { dtpDateEl.value = todayISO(); return; }
+        toast("📅 تاريخ الفاتورة: " + d + " — رقم الفاتورة زي ما هو (" + $("#txtInvoiceNo").value + ").", "info");
+      } catch (e) { }
     });
     const dtpPDateEl = $("#dtpPDate");
     if (dtpPDateEl) dtpPDateEl.addEventListener("change", () => {
