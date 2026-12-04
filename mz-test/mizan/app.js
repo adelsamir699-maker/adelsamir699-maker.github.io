@@ -29413,18 +29413,49 @@ id: nextVoucherId(),
   }
 
   // ================== بناء 353: تذكير النسخة الاحتياطية (اختيار المالك) ==================
+  /* حالة التذكير محفوظة في organizations.invoice_fields — وصف المؤسسة اللي في الذاكرة
+     (DATA.org) مش بيحمل invoice_fields خالص، فبنقرا الصف مرة واحدة ونحتفظ بالنتيجة هنا. */
+  var bkpState = null;
+  function loadBackupReminderState() {
+    try {
+      var c = (DATA && DATA.client) ? DATA.client() : null;
+      var org = (DATA && DATA.orgId) ? DATA.orgId() : null;
+      if (!c || !org) return Promise.resolve(null);
+      return Promise.resolve(c.from("organizations").select("invoice_fields").eq("id", org).limit(1))
+        .then(function (r) {
+          if (r && !r.error && r.data && r.data[0] && r.data[0].invoice_fields) bkpState = r.data[0].invoice_fields;
+          try { fillBackupReminderUi(); } catch (e) { }
+          return bkpState;
+        }, function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
   function backupPeriodNow() {
+    var p = bkpState ? bkpState.backup_period : null;
+    if (p === "off" || p === "daily" || p === "weekly" || p === "monthly") return p;
     var o = null;
     try { o = (DATA.org && DATA.org()) || null; } catch (e) { }
-    var p = (o && o.invoice_fields) ? o.invoice_fields.backup_period : null;
+    p = (o && o.invoice_fields) ? o.invoice_fields.backup_period : null;
     if (p === "off" || p === "daily" || p === "weekly" || p === "monthly") return p;
+    try {
+      var cd = (typeof csetData !== "undefined" && csetData && csetData.org && csetData.org.invoice_fields) ? csetData.org.invoice_fields : null;
+      if (cd && (cd.backup_period === "off" || cd.backup_period === "daily" || cd.backup_period === "weekly" || cd.backup_period === "monthly")) return cd.backup_period;
+    } catch (e) { }
     try { if (settings && settings.backupPeriod) return String(settings.backupPeriod); } catch (e) { }
     return "weekly";
   }
   function backupLastNow() {
-    var o = null, d = null;
-    try { o = (DATA.org && DATA.org()) || null; } catch (e) { }
-    if (o && o.invoice_fields) d = o.invoice_fields.backup_last;
+    var d = bkpState ? bkpState.backup_last : null;
+    if (!d) {
+      var o = null;
+      try { o = (DATA.org && DATA.org()) || null; } catch (e) { }
+      if (o && o.invoice_fields) d = o.invoice_fields.backup_last;
+    }
+    if (!d) {
+      try {
+        var cd = (typeof csetData !== "undefined" && csetData && csetData.org && csetData.org.invoice_fields) ? csetData.org.invoice_fields : null;
+        if (cd) d = cd.backup_last;
+      } catch (e) { }
+    }
     if (!d) { try { d = (settings && settings.backupLast) || null; } catch (e) { } }
     return d ? String(d).slice(0, 10) : "";
   }
@@ -29481,6 +29512,7 @@ id: nextVoucherId(),
       o.invoice_fields = Object.assign({}, base, {
         backup_last: iso, backup_period: backupPeriodNow()
       });
+      bkpState = o.invoice_fields;
       var safe = settSafePayload("c");
       safe.payload.org = o;
       if (A.online && DATA.saveClientSett) {
@@ -31338,6 +31370,7 @@ id: nextVoucherId(),
       const rb = document.getElementById("backupReminderBtn");
       if (rb) rb.addEventListener("click", backupData);
       try { renderBackupReminder(); } catch (e) { }
+      try { loadBackupReminderState(); } catch (e) { }
       if (br && fr) {
         br.addEventListener("click", () => fr.click());
         fr.addEventListener("change", (e) => {
