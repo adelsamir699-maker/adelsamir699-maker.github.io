@@ -12917,6 +12917,10 @@ function saveSettings() {
       else toast("العميل مش موجود في قائمة العملاء — اكتب اسمه أو اختره من القائمة.", "warning");
       return;
     }
+    /* 🧱 بناء 351: لو القايمة فيها خيار واحد ومافيش اختيار (جهاز لسه ما نزّلش بيانات،
+       أو القايمة اتعبّت بعد فتح الشاشة) نختار الأول بدل رفض البيع بـ«يرجى اختيار المستودع». */
+    const _whSelEl = $("#cmbPosWarehouse");
+    if (_whSelEl && !_whSelEl.value && _whSelEl.options.length) _whSelEl.value = _whSelEl.options[0].value;
     const warehouse = $("#cmbPosWarehouse").value;
     if (!warehouse) {
       toast("يرجى اختيار المستودع.", "warning");
@@ -20953,6 +20957,10 @@ id: nextVoucherId(),
   function posShouldPickCar() {
     try {
       if (vanCanManage()) return false;
+      /* 🧱 بناء 351: الكاشير اللي مالوش أي علاقة بشاشة سيارات المناديب ما يتسألش عن
+         سيارة أصلًا. (كان أي حساب غير مالك بيتسأل «اختر سيارتك»، فتختفي قائمة
+         المستودعات ويترفض البيع بـ«يرجى اختيار المستودع».) */
+      try { if (!vanIsRepUser() && !canUseView("vanSales")) return false; } catch (e) { }
       const man = vanManualCarGet();
       if (man.skip || man.car) return false;
       const vs = document.getElementById("viewSales");
