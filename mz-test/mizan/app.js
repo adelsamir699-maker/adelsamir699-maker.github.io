@@ -1332,10 +1332,15 @@
     reconcileTreasuryWithTxs();
     const moversReady = treasuryMoversReady();
     const ledgerReady = treasuryLedgerReady();
-    const primary = ledgerReady ? treasuryPrimaryByAccount() : {};
+    /* 🧱 بناء 358: لما مفتاح الخزائن الفرعية شغال، رصيد الخزينة المحفوظ لازم يفضل
+       محسوب من المستندات (الافتتاحي + صافي الحركات) لأنه ده الأساس اللي بتترحّل
+       بيه التسوية الافتتاحية للحساب الفرعي. القراءة من الدليل بتخلّي الرصيد صفر
+       قبل الترحيل ⇒ التسوية ما بتتلاقاش. العرض نفسه بيقرا من الدليل عبر
+       treasuryBalance(). */
+    const primary = (ledgerReady && !treasurySubOn()) ? treasuryPrimaryByAccount() : {};
     treasury.forEach((tr) => {
       const tid = Number(tr.id);
-      if (ledgerReady) {
+      if (ledgerReady && !treasurySubOn()) {
         const a = accForTreasuryAcc(tr);
         if (a) {
           // أكتر من خزينة لنفس الحساب (بنك + إنستا) ⇒ الرصيد في صف واحد بس عشان ما يتعدّدش.
@@ -22946,8 +22951,15 @@ id: nextVoucherId(),
     if (!t) return 0;
     if (treasurySubOn()) {
       try {
-        var a = ensureTreasuryAcc(t);
-        if (a) return round2(journalBalance(a));
+        /* قبل ترحيل التسوية الافتتاحية الحساب الفرعي صفر، فالرصيد المعروض
+           هو رصيد المستندات — عشان الشاشة ما تقعش لصفر في أول تحميل. */
+        var carried = (journalEntries || []).some(function (j) {
+          return j && String(j.refId || "") === "TACC:" + t.id;
+        });
+        if (carried) {
+          var a = ensureTreasuryAcc(t);
+          if (a) return round2(journalBalance(a));
+        }
       } catch (e) { }
     }
     return round2(Number(t.balance) || 0);
@@ -22960,6 +22972,9 @@ id: nextVoucherId(),
     if (!sub || !parent || Number(sub.id) === Number(parent.id)) return null;
     var key = "TACC:" + t.id;
     if ((journalEntries || []).some(function (j) { return j && String(j.refId || "") === key; })) return null;
+    /* 🧱 بناء 358: ممنوع الترحيل قبل ما جداول الحركة تنزل كاملة، وإلا الرصيد
+       المقروء صفر أو ناقص ⇒ تسوية غلط. */
+    try { if (typeof treasuryMoversReady === "function" && !treasuryMoversReady()) return null; } catch (e) { }
     var bal = round2(Number(t.balance) || 0);
     if (!bal) return null;
     var lines = bal > 0
