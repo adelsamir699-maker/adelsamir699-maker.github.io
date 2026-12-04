@@ -28593,6 +28593,11 @@ id: nextVoucherId(),
 
   // تعبئة حقول بيانات المنشأة / الضريبة من كائن org (سحابة)
   function settFillOrgFields(prefix) {
+    /* 🧱 بناء 352: زر «نسخة احتياطية من بيانات شركتي» لصاحب الشركة فقط. */
+    try {
+      const bcb = document.getElementById("btnClientBackup");
+      if (bcb) bcb.hidden = !isCompanyOwnerAcct();
+    } catch (e) { }
     const p = settPayload(prefix);
     const org = (p && p.org) || {};
     // 🛡 بناء 316 (بند #21): حمولة السحابة الناقصة/الفشل ما تفرّغش بيانات المنشأة.
