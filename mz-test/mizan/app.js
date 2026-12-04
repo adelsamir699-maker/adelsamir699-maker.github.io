@@ -28700,12 +28700,22 @@ id: nextVoucherId(),
     // 🆕 بناء 180: نفس الحماية لاختيار «تعديل سعر الصنف وقت فاتورة البيع»
     const prevPriceEdit = (org.invoice_fields && typeof org.invoice_fields === "object")
       ? org.invoice_fields.price_edit : undefined;
-    org.invoice_fields = {
-      name: chk("setInvName"),
-      address: chk("setInvAddress"),
-      phone: chk("setInvPhone"),
-      tax_number: chk("setInvVat")
-    };
+    /* 🧱 بناء 354: حماية صناديق «على الفاتورة» — الحفظ ما يقلبش name/address/phone/tax_number
+       لـ false لمجرد إن الخانة مش محمّلة/مش ظاهرة. لو المفتاح مش موجود في صف المؤسسة أصلًا
+       ما نكتبهوش خالص (غيابه = الطباعة الافتراضية)، ونكتب true بس لو المستخدم فعّلها بنفسه. */
+    const invPrev = (org.invoice_fields && typeof org.invoice_fields === "object") ? org.invoice_fields : {};
+    const invNext = {};
+    [["name", "setInvName"], ["address", "setInvAddress"], ["phone", "setInvPhone"], ["tax_number", "setInvVat"]]
+      .forEach(function (pair) {
+        const k = pair[0], id = pair[1];
+        const el = settFieldEl(prefix, id);
+        if (Object.prototype.hasOwnProperty.call(invPrev, k)) {
+          invNext[k] = el ? (el.checked === true) : (invPrev[k] === true || invPrev[k] === "true" || invPrev[k] === 1 || invPrev[k] === "1");
+        } else if (el && el.checked === true) {
+          invNext[k] = true;
+        }
+      });
+    org.invoice_fields = invNext;
     // 🆕 T3: «اطبع فاتورة المبيعات أوتوماتيك؟» (لو الخانة موجودة نحفظ اختيار صاحب الشركة)
     const autoSelRaw = v("setAutoPrintSale");
     if (autoSelRaw !== null) {
