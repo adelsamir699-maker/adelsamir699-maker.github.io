@@ -20288,6 +20288,9 @@ id: nextVoucherId(),
       wh.innerHTML = "";
       warehouseList().forEach((w) => { const o = document.createElement("option"); o.value = w; o.textContent = w; wh.appendChild(o); });
       wh.value = vanMainWh();
+      /* 🛡 إصلاح D4ب: نفس نمط نافذة التصفية — لو «المخزن الرئيسي» مش في القايمة
+         تفضل فاضية والتحميل يترفض بصمت. اختار الأول بدل الفراغ. */
+      if (!wh.value && wh.options.length) wh.value = wh.options[0].value;
       const s = $("#vanLoadSearch"); if (s) s.value = "";
       vanLoadDraft = [];                    // 🧱 بناء 267: كل فتحة تبدأ نضيفة
       renderVanLoadAll();
