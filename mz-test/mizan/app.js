@@ -28659,7 +28659,12 @@ id: nextVoucherId(),
     const f = normalizeInvFields(src.invoice_fields);
     [["setInvName", "name"], ["setInvPhone", "phone"], ["setInvAddress", "address"], ["setInvVat", "tax_number"]]
       .forEach(([id, k]) => { const el = settFieldEl(prefix, id); if (el) el.checked = !!f[k]; });
-    INV_BOXES_FILLED[prefix] = true;
+    /* الخانة تتحسب «معمّرة» بس لو الصف نفسه فيه مفاتيح الطباعة — غير كده (تحميل فاضي) تفضل
+       قيمة الصف زي ما هي والحفظ ما يقلبهاش false. */
+    INV_BOXES_FILLED[prefix] = !!(src.invoice_fields && typeof src.invoice_fields === "object" &&
+      ["name", "address", "phone", "tax_number"].some(function (k) {
+        return Object.prototype.hasOwnProperty.call(src.invoice_fields, k);
+      }));
     // 🆕 T3: اختيار «اطبع فاتورة المبيعات أوتوماتيك؟» (القيمة الخام جوه invoice_fields)
     const apEl = settFieldEl(prefix, "setAutoPrintSale");
     if (apEl) apEl.value = autoPrintSaleInvoice() ? "1" : "0";
