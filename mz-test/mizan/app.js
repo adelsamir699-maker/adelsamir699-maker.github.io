@@ -28590,6 +28590,9 @@ id: nextVoucherId(),
   function settFieldEl(prefix, name) {
     return document.getElementById(prefix + name) || document.getElementById(name);
   }
+  /* 🧱 بناء 354: هل شاشة الإعدادات اتعمرت من صف المؤسسة؟ صناديق «على الفاتورة» ما تتحسبش
+     إلا بعد التعبئة، وإلا حفظ الإعدادات يقلبها false من غير ما المستخدم يشوفها. */
+  const INV_BOXES_FILLED = {};
 
   // تعبئة حقول بيانات المنشأة / الضريبة من كائن org (سحابة)
   function settFillOrgFields(prefix) {
@@ -28656,6 +28659,7 @@ id: nextVoucherId(),
     const f = normalizeInvFields(src.invoice_fields);
     [["setInvName", "name"], ["setInvPhone", "phone"], ["setInvAddress", "address"], ["setInvVat", "tax_number"]]
       .forEach(([id, k]) => { const el = settFieldEl(prefix, id); if (el) el.checked = !!f[k]; });
+    INV_BOXES_FILLED[prefix] = true;
     // 🆕 T3: اختيار «اطبع فاتورة المبيعات أوتوماتيك؟» (القيمة الخام جوه invoice_fields)
     const apEl = settFieldEl(prefix, "setAutoPrintSale");
     if (apEl) apEl.value = autoPrintSaleInvoice() ? "1" : "0";
@@ -28704,15 +28708,19 @@ id: nextVoucherId(),
        لـ false لمجرد إن الخانة مش محمّلة/مش ظاهرة. لو المفتاح مش موجود في صف المؤسسة أصلًا
        ما نكتبهوش خالص (غيابه = الطباعة الافتراضية)، ونكتب true بس لو المستخدم فعّلها بنفسه. */
     const invPrev = (org.invoice_fields && typeof org.invoice_fields === "object") ? org.invoice_fields : {};
+    const invFilled = !!INV_BOXES_FILLED[prefix];
     const invNext = {};
     [["name", "setInvName"], ["address", "setInvAddress"], ["phone", "setInvPhone"], ["tax_number", "setInvVat"]]
       .forEach(function (pair) {
         const k = pair[0], id = pair[1];
         const el = settFieldEl(prefix, id);
-        if (Object.prototype.hasOwnProperty.call(invPrev, k)) {
-          invNext[k] = el ? (el.checked === true) : (invPrev[k] === true || invPrev[k] === "true" || invPrev[k] === 1 || invPrev[k] === "1");
+        const prevTrue = (invPrev[k] === true || invPrev[k] === "true" || invPrev[k] === 1 || invPrev[k] === "1");
+        if (invFilled && el) {
+          invNext[k] = (el.checked === true);          // الشاشة اتعمرت من الصف ⇒ اختيار المستخدم هو الحكم
+        } else if (Object.prototype.hasOwnProperty.call(invPrev, k)) {
+          invNext[k] = prevTrue;                        // الشاشة مش معمّرة ⇒ نحافظ على قيمة الصف
         } else if (el && el.checked === true) {
-          invNext[k] = true;
+          invNext[k] = true;                            // المستخدم فعّلها بنفسه من غير صف
         }
       });
     org.invoice_fields = invNext;
