@@ -6881,6 +6881,53 @@ function saveSettings() {
       note: "ورقة عمل لتسليمها للمحاسب (مش إقرار إلكتروني لمصلحة الضرائب). الأرقام من القيود: حساب المحصّلة 2.1.2 والمدفوعة 2.1.3."
     };
   }
+  // ===== 🧾 بناء 397: تفصيل ضريبة القيمة المضافة لكل مستند =====
+  function rpVatDocNo(x) { return String(x && (x.invoiceNo || x.no || x.number || x.code || x.docNo || x.id) || ""); }
+  function rpVatTax(x) { return Number(x && (x.taxAmount || x.vatAmount || x.tax)) || 0; }
+  function rpVatTotal(x) { return Number(x && (x.grandTotal || x.total || x.amount)) || 0; }
+  function rpModelVATD() {
+    const head = ["التاريخ", "المستند", "الطرف", "الوعاء الخاضع (ج.م)", "الضريبة (ج.م)"];
+    const inP = (d) => rpIn(String(d || ""), RP.from, RP.to);
+    const outRows = [], inRows = [];
+    let oBase = 0, oTax = 0, iBase = 0, iTax = 0;
+    (sales || []).filter((x) => x && inP(x.invoiceDate)).sort((a, b) => String(a.invoiceDate) < String(b.invoiceDate) ? -1 : 1).forEach((x) => {
+      const tax = rpVatTax(x), base = rpR(rpVatTotal(x) - tax);
+      oBase = rpR(oBase + base); oTax = rpR(oTax + tax);
+      const c = (customers || []).find((q) => Number(q.id) === Number(x.customerId));
+      outRows.push({ cells: [String(x.invoiceDate || ""), rpVatDocNo(x), (x.customerName || (c && c.nameAr) || ""), base, tax] });
+    });
+    (purchases || []).filter((x) => x && inP(x.invoiceDate)).sort((a, b) => String(a.invoiceDate) < String(b.invoiceDate) ? -1 : 1).forEach((x) => {
+      const tax = rpVatTax(x), base = rpR(rpVatTotal(x) - tax);
+      iBase = rpR(iBase + base); iTax = rpR(iTax + tax);
+      const sp = (suppliers || []).find((q) => Number(q.id) === Number(x.supplierId));
+      inRows.push({ cells: [String(x.invoiceDate || ""), rpVatDocNo(x), (x.supplierName || (sp && sp.nameAr) || ""), base, tax] });
+    });
+    const rows = [];
+    rows.push({ cls: "group", cells: ["ضريبة المخرجات — فواتير البيع", "", "", "", ""] });
+    if (!outRows.length) rows.push({ cells: ["لا توجد فواتير بيع في الفترة", "", "", "", ""] });
+    outRows.forEach((r) => rows.push(r));
+    rows.push({ cls: "sub", cells: ["إجمالي المخرجات", outRows.length + " فاتورة", "", oBase, oTax] });
+    rows.push({ cls: "group", cells: ["ضريبة المدخلات — فواتير الشراء", "", "", "", ""] });
+    if (!inRows.length) rows.push({ cells: ["لا توجد فواتير شراء في الفترة", "", "", "", ""] });
+    inRows.forEach((r) => rows.push(r));
+    rows.push({ cls: "sub", cells: ["إجمالي المدخلات", inRows.length + " فاتورة", "", iBase, iTax] });
+    const net = rpR(oTax - iTax);
+    rows.push({ cls: "total", cells: [net >= 0 ? "صافي الضريبة المستحقة عن الفترة" : "صافي الضريبة لصالحك عن الفترة", "", "", "", net] });
+    let ok = true, diffTxt = "";
+    try {
+      const pos = vatPosition(RP.from, RP.to);
+      const d1 = rpR(pos.collected - oTax), d2 = rpR(pos.purchased - iTax);
+      if (Math.abs(d1) > 0.01 || Math.abs(d2) > 0.01) {
+        ok = false;
+        diffTxt = " ⚠️ فرق مع القيود: مخرجات " + fmt(d1) + "، مدخلات " + fmt(d2) + " — راجع القيود اليدوية على حسابي الضريبة.";
+      }
+    } catch (e) { }
+    return {
+      key: "vatd", title: "تفصيل ضريبة القيمة المضافة لكل مستند", sheet: "تفصيل الضريبة",
+      head: head, widths: [14, 18, 34, 18, 16], numFrom: 3, rows: rows, ok: ok,
+      note: "تفصيل المستندات من فواتير البيع والشراء في الفترة، والوعاء = إجمالي الفاتورة − الضريبة." + (diffTxt || " الإجماليات مطابقة لقيود الضريبة (2.1.2 / 2.1.3).")
+    };
+  }
   // ===== أعمار الديون (عملاء) — بناء 386 =====
   function rpAgeDays(d, asOf) {
     const a = Date.parse(asOf + "T00:00:00"), b = Date.parse(String(d || asOf) + "T00:00:00");
@@ -7032,7 +7079,7 @@ function saveSettings() {
     if (skipped) note += " فيه " + skipped + " قيد فيه حركة خزينة من غير سطر مقابل — ما اتحسبش.";
     return { key: "cf", title: "قائمة التدفقات النقدية", sheet: "التدفقات النقدية", head: ["البند", "المبلغ (+ نقد داخل / − نقد خارج)"], widths: [54, 26], numFrom: 1, rows: rows, ok: true, note: note };
   }
-  function rpModel() { return RP.tab === "cf" ? rpModelCF() : RP.tab === "age" ? rpModelAGE() : RP.tab === "is" ? rpModelIS() : RP.tab === "st" ? rpModelST() : RP.tab === "vat" ? rpModelVAT() : rpModelTB(); }
+  function rpModel() { return RP.tab === "vatd" ? rpModelVATD() : RP.tab === "cf" ? rpModelCF() : RP.tab === "age" ? rpModelAGE() : RP.tab === "is" ? rpModelIS() : RP.tab === "st" ? rpModelST() : RP.tab === "vat" ? rpModelVAT() : rpModelTB(); }
 
   // ===== العرض =====
   function rpCellHtml(v, isNum) {
@@ -7050,7 +7097,7 @@ function saveSettings() {
   function rpRender() {
     const ov = document.getElementById("mAccRep"); if (!ov) return;
     // ⏳ بناء 383: التقارير المحاسبية (ميزان المراجعة/الدخل/الكشف/الإقرار) بتقرا القيود — قبل ما تنزل الأرقام ناقصة
-    if (jrnStillLoading() || (RP.tab === "age" && !bigDataLoaded("customer_txs"))) {
+    if (jrnStillLoading() || (RP.tab === "age" && !bigDataLoaded("customer_txs")) || (RP.tab === "vatd" && (!bigDataLoaded("sales") || !bigDataLoaded("purchases")))) {
       lazyHold("accReports");
       const t0 = ov.querySelector("#rpTitle"); if (t0) t0.textContent = "📑 التقارير المحاسبية — " + rpPeriodLabel();
       const b0 = ov.querySelector("#rpBody"); if (b0) b0.innerHTML = '<div class="bal-empty">' + JRN_WAIT_TEXT + '</div>';
@@ -7138,7 +7185,7 @@ function saveSettings() {
     rpDefaults(); if (tab) RP.tab = tab;
     const old = document.getElementById("mAccRep"); if (old) old.remove();
     const ov = document.createElement("div"); ov.className = "modal-overlay"; ov.id = "mAccRep";
-    const tabs = [["tb", "⚖️ ميزان المراجعة"], ["is", "📈 قائمة الدخل"], ["st", "📒 كشف حساب"], ["vat", "🧾 إقرار الضريبة"], ["age", "⏳ أعمار الديون"], ["cf", "💵 التدفقات النقدية"]];
+    const tabs = [["tb", "⚖️ ميزان المراجعة"], ["is", "📈 قائمة الدخل"], ["st", "📒 كشف حساب"], ["vat", "🧾 إقرار الضريبة"], ["age", "⏳ أعمار الديون"], ["cf", "💵 التدفقات النقدية"], ["vatd", "🧾 تفصيل الضريبة"]];
     ov.innerHTML = '<div class="modal" style="max-width:1000px;width:97%;max-height:92vh;overflow:auto">' +
       '<h3>📑 التقارير المحاسبية</h3>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">' + tabs.map((t) => '<button type="button" class="btn gray" data-rptab="' + t[0] + '">' + t[1] + "</button>").join("") + "</div>" +
