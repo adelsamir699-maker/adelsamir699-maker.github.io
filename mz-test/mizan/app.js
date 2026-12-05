@@ -6701,7 +6701,11 @@ function saveSettings() {
       return { from: sh(from), to: sh(to) };
     }
     if (RP.cmp === "prev") {
-      const d1 = Date.parse(from + "T00:00:00"), d2 = Date.parse(to + "T00:00:00");
+      // 🧮 بناء 398: حساب أيام الفترة السابقة بتوقيت UTC صريح — Date.parse("...T00:00:00") بيرجّع
+      // منتصف الليل المحلي، وtoISOString بيحوّله UTC، فالفترة كانت بتتزحزح يوم لورا في أي توقيت
+      // شرق جرينتش (القاهرة +2). دلوقتي الأيام بتتحسب من أجزاء التاريخ مباشرة.
+      const pd = (s) => { const q = String(s).split("-").map(Number); return Date.UTC(q[0] || 1970, (q[1] || 1) - 1, q[2] || 1); };
+      const d1 = pd(from), d2 = pd(to);
       if (!isFinite(d1) || !isFinite(d2) || d2 < d1) return null;
       const len = Math.round((d2 - d1) / 86400000) + 1;
       const iso = (t) => new Date(t).toISOString().slice(0, 10);
