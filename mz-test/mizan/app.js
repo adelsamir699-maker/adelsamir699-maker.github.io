@@ -22559,7 +22559,7 @@ id: nextVoucherId(),
         const diff = round2(stored - fromTx);
         out.partiesChecked++;
         if (Math.abs(diff) > 0.005) { out.partyBad++; out.partyAbs = round2(out.partyAbs + Math.abs(diff)); }
-        out.parties.push({ kind: ps.kind, name: String(p.name || ""), stored: stored, fromTx: fromTx, diff: diff });
+        out.parties.push({ kind: ps.kind, name: String(p.name || p.nameAr || p.customerName || p.supplierName || ""), stored: stored, fromTx: fromTx, diff: diff });
       });
     });
     return out;
@@ -22596,13 +22596,26 @@ id: nextVoucherId(),
       const custAcc = ledgerAuditPartyAccount("customer");
       const suppAcc = ledgerAuditPartyAccount("supplier");
       const line = (t, bad, abs) => t + (bad ? " — <b>" + bad + "</b> فرق ⚠️ (مجموع الفروق " + fmt(abs) + ")" : " — كله مطابق ✅");
+      // 🆕 المقارنة اللي بتهم المالك: مجموع أرصدة الأطراف المخزّنة مقابل رصيد حسابها في الدفتر
+      const sumStored = (kind) => round2(r.parties.filter((x) => x.kind === kind).reduce((m, x) => m + (Number(x.stored) || 0), 0));
+      const custSum = sumStored("عميل");
+      const suppSum = sumStored("مورد");
+      const crossLine = (label, stored, ledger, sign) => {
+        if (ledger == null) return "";
+        const lv = round2(ledger * sign);
+        const d = round2(stored - lv);
+        const bad = Math.abs(d) > 0.005;
+        return "<div>" + label + ": المخزّن " + fmt(stored) + " — الدفتر " + fmt(lv) +
+          (bad ? " — <b>فرق " + fmt(d) + " ⚠️</b>" : " — مطابق ✅") + "</div>";
+      };
+      const custX = custAcc ? crossLine("📗 إجمالي أرصدة العملاء (1.1.5)", custSum, custAcc.value, 1) : "";
+      const suppX = suppAcc ? crossLine("📗 إجمالي أرصدة الموردين (2.1.1)", suppSum, suppAcc.value, -1) : "";
       sm.innerHTML =
         "<div>🔒 قراءة فقط: الشاشة دي ما بتعدّلش أي رصيد ولا بترحّل أي قيد.</div>" +
         "<div>💰 الحسابات: " + line("تم فحص " + r.accsChecked + " حساب", r.accBad, r.accAbs) + "</div>" +
         "<div>👥 الأطراف: " + line("تم فحص " + r.partiesChecked + " طرف", r.partyBad, r.partyAbs) + "</div>" +
         (r.skipped.length ? "<div>⏳ حركات " + esc(r.skipped.join(" و")) + " لسه ما نزلتش من السحابة — الأرقام ناقصة، استنى التحميل وجرّب تاني.</div>" : "") +
-        (custAcc ? "<div>📗 حساب مديونيات العملاء (1.1.5) في الدفتر: " + fmt(custAcc.value) + "</div>" : "") +
-        (suppAcc ? "<div>📗 حساب مستحقات الموردين (2.1.1) في الدفتر: " + fmt(suppAcc.value) + "</div>" : "");
+        custX + suppX;
     }
   }
 
