@@ -6692,6 +6692,24 @@ function saveSettings() {
     return m;
   }
   function rpAccById(id) { return (accounts || []).find((a) => a && Number(a.id) === Number(id)); }
+  // 🆕 بناء 394: فترة المقارنة (الفترة السابقة / نفس الفترة من السنة اللي فاتت)
+  function rpCmpRange() {
+    const from = String(RP.from || ""), to = String(RP.to || "");
+    if (!from || !to) return null;
+    if (RP.cmp === "yoy") {
+      const sh = (d) => { const q = String(d).split("-"); return [Number(q[0]) - 1, q[1], q[2]].join("-"); };
+      return { from: sh(from), to: sh(to) };
+    }
+    if (RP.cmp === "prev") {
+      const d1 = Date.parse(from + "T00:00:00"), d2 = Date.parse(to + "T00:00:00");
+      if (!isFinite(d1) || !isFinite(d2) || d2 < d1) return null;
+      const len = Math.round((d2 - d1) / 86400000) + 1;
+      const iso = (t) => new Date(t).toISOString().slice(0, 10);
+      return { from: iso(d1 - len * 86400000), to: iso(d1 - 86400000) };
+    }
+    return null;
+  }
+  function rpCmpLabel() { return RP.cmp === "yoy" ? "نفس الفترة من السنة اللي فاتت" : RP.cmp === "prev" ? "الفترة السابقة" : ""; }
   function rpPeriodLabel() { return "من " + (RP.from || "البداية") + " إلى " + (RP.to || "آخر حركة"); }
 
   // ===== ميزان المراجعة =====
@@ -6735,20 +6753,52 @@ function saveSettings() {
     const gross = rpR(tRev - tCogs), net = rpR(gross - tExp);
     let ledgerNet = null;
     try { ledgerNet = profitFromLedger((d) => rpIn(d, RP.from, RP.to)); } catch (e) { }
+    const cr = rpCmpRange();
+    let cagg = null;
+    if (cr) cagg = rpAgg(cr.from, cr.to);
+    const cmpVal = (a, kind) => {
+      if (!cagg) return 0;
+      const e = cagg[a.id];
+      if (!e) return 0;
+      return kind === "revenue" ? rpR(e.c - e.d) : rpR(e.d - e.c);
+    };
     const rows = [];
-    const sec = (t) => rows.push({ cls: "group", cells: ["", t, ""] });
-    const line = (a, v) => rows.push({ cells: [String(a.code || ""), a.nameAr || "", v] });
-    sec("الإيرادات"); rev.forEach((x) => line(x[0], x[1])); rows.push({ cls: "sub", cells: ["", "إجمالي الإيرادات", tRev] });
-    sec("تكلفة المبيعات"); cogs.forEach((x) => line(x[0], x[1])); rows.push({ cls: "sub", cells: ["", "إجمالي تكلفة المبيعات", tCogs] });
-    rows.push({ cls: "total", cells: ["", "مجمل الربح", gross] });
-    sec("المصروفات"); exp.forEach((x) => line(x[0], x[1])); rows.push({ cls: "sub", cells: ["", "إجمالي المصروفات", tExp] });
-    rows.push({ cls: "total", cells: ["", net >= 0 ? "صافي الربح" : "صافي الخسارة", net] });
+    const sec = (t) => rows.push({ cls: "group", cells: cagg ? ["", t, "", "", ""] : ["", t, ""] });
+    const line = (a, v, kind) => {
+      if (cagg) { const c = cmpVal(a, kind); rows.push({ cells: [String(a.code || ""), a.nameAr || "", v, c, rpR(v - c)] }); }
+      else rows.push({ cells: [String(a.code || ""), a.nameAr || "", v] });
+    };
+    const sub = (label, v, kind) => {
+      if (!cagg) { rows.push({ cls: "sub", cells: ["", label, v] }); return; }
+      let c = 0;
+      if (kind === "rev") rev.forEach((x) => { c = rpR(c + cmpVal(x[0], "revenue")); });
+      else if (kind === "cogs") cogs.forEach((x) => { c = rpR(c + cmpVal(x[0], "expense")); });
+      else exp.forEach((x) => { c = rpR(c + cmpVal(x[0], "expense")); });
+      rows.push({ cls: "sub", cells: ["", label, v, c, rpR(v - c)] });
+    };
+    const tot = (label, v, c) => {
+      if (!cagg) { rows.push({ cls: "total", cells: ["", label, v] }); return; }
+      rows.push({ cls: "total", cells: ["", label, v, rpR(c), rpR(v - c)] });
+    };
+    let cRev = 0, cCogs = 0, cExp = 0, cGross = 0, cNet = 0;
+    if (cagg) {
+      rev.forEach((x) => { cRev = rpR(cRev + cmpVal(x[0], "revenue")); });
+      cogs.forEach((x) => { cCogs = rpR(cCogs + cmpVal(x[0], "expense")); });
+      exp.forEach((x) => { cExp = rpR(cExp + cmpVal(x[0], "expense")); });
+      cGross = rpR(cRev - cCogs); cNet = rpR(cGross - cExp);
+    }
+    sec("الإيرادات"); rev.forEach((x) => line(x[0], x[1], "revenue")); sub("إجمالي الإيرادات", tRev, "rev");
+    sec("تكلفة المبيعات"); cogs.forEach((x) => line(x[0], x[1], "expense")); sub("إجمالي تكلفة المبيعات", tCogs, "cogs");
+    tot("مجمل الربح", gross, cGross);
+    sec("المصروفات"); exp.forEach((x) => line(x[0], x[1], "expense")); sub("إجمالي المصروفات", tExp, "exp");
+    tot(net >= 0 ? "صافي الربح" : "صافي الخسارة", net, cNet);
     const match = ledgerNet == null ? true : Math.abs(ledgerNet - net) < 0.01;
     return {
       key: "is", title: "قائمة الدخل", sheet: "قائمة الدخل",
-      head: ["الكود", "البند", "المبلغ (ج.م)"], widths: [12, 44, 18], numFrom: 2, rows: rows, net: net, gross: gross, ok: match,
-      note: match ? "✓ صافي الربح مطابق لأرباح الدورة المحسوبة من القيود (نفس رقم المركز المالي للفترة)." :
-        "⚠️ صافي الربح " + fmt(net) + " يخالف أرباح الدورة من القيود " + fmt(ledgerNet) + " ج.م."
+      head: cagg ? ["الكود", "البند", "المبلغ (ج.م)", rpCmpLabel(), "الفرق"] : ["الكود", "البند", "المبلغ (ج.م)"],
+      widths: cagg ? [12, 40, 16, 18, 16] : [12, 44, 18], numFrom: 2, rows: rows, net: net, gross: gross, ok: match,
+      note: (cagg ? "المقارنة مع " + rpCmpLabel() + " (" + cr.from + " إلى " + cr.to + "). " : "") + (match ? "✓ صافي الربح مطابق لأرباح الدورة المحسوبة من القيود (نفس رقم المركز المالي للفترة)." :
+        "⚠️ صافي الربح " + fmt(net) + " يخالف أرباح الدورة من القيود " + fmt(ledgerNet) + " ج.م.")
     };
   }
 
@@ -6990,6 +7040,23 @@ function saveSettings() {
       return;
     }
     lazyRelease("accReports");
+    try {
+      if (RP.tab === "is") {
+        let sel = ov.querySelector("#rpCmp");
+        if (!sel) {
+          const host = ov.querySelector("#rpTo");
+          const box = host && host.parentNode ? host.parentNode : null;
+          if (box) {
+            sel = document.createElement("select");
+            sel.id = "rpCmp";
+            sel.innerHTML = '<option value="none">بدون مقارنة</option><option value="prev">مقارنة: الفترة السابقة</option><option value="yoy">مقارنة: نفس الفترة من السنة اللي فاتت</option>';
+            sel.value = RP.cmp || "none";
+            sel.addEventListener("change", () => { RP.cmp = sel.value; rpRender(); });
+            box.appendChild(sel);
+          }
+        } else { sel.value = RP.cmp || "none"; }
+      }
+    } catch (e) { }
     ov.querySelectorAll("[data-rptab]").forEach((b) => { b.style.outline = b.getAttribute("data-rptab") === RP.tab ? "2px solid #d4af37" : "none"; });
     const stBox = ov.querySelector("#rpAccBox"); if (stBox) stBox.hidden = RP.tab !== "st";
     let m;
