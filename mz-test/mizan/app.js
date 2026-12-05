@@ -6943,7 +6943,6 @@ function saveSettings() {
     (treasury || []).filter(function (t) { return t && !t.deleted; }).forEach(function (t) {
       try { trTotal = rpR(trTotal + (typeof treasuryBalance === "function" ? treasuryBalance(t) : Number(t.balance) || 0)); trCount++; } catch (e) { }
       try { if (typeof accForTreasuryAcc === "function") { const a = accForTreasuryAcc(t); if (a) trLinked[Number(a.id)] = true; } } catch (e) { }
-      try { if (typeof treasuryParentAcc === "function") { const p = treasuryParentAcc(t); if (p) trLinked[Number(p.id)] = true; } } catch (e) { }
     });
     const diff = trCount ? rpR(trTotal - close) : 0;
     const unlinked = [];
