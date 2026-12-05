@@ -7090,7 +7090,8 @@ function saveSettings() {
     if (jrnStillLoading()) { toast("⏳ قيودك لسه بتنزل من السحابة — استنى ثواني وجرّب الطباعة تاني.", "warning"); return; }
     const m = RP.last || rpModel();
     const html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + esc(m.title) + '</title><style>' +
-      'body{font-family:Tahoma,Arial,sans-serif;margin:18px;color:#111}h2,h3{margin:2px 0;text-align:center}.sub{text-align:center;color:#444;margin-bottom:10px;font-size:13px}' +
+      '@page{size:A4 landscape;margin:12mm}body{font-family:Tahoma,Arial,sans-serif;margin:0;color:#111}h2,h3{margin:2px 0;text-align:center}.sub{text-align:center;color:#444;margin-bottom:10px;font-size:13px}' +
+      'thead{display:table-header-group}tr{page-break-inside:avoid}table{page-break-inside:auto}' +
       'table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #999;padding:4px 6px}th{background:#eee}td:nth-child(n+' + (m.numFrom + 1) + '){text-align:left}.note{margin-top:8px;font-size:12px}' +
       '</style></head><body><h2>' + esc(rpOrg()) + '</h2><h3>' + esc(m.title) + '</h3><div class="sub">' + esc(rpPeriodLabel()) + ' — طُبع في ' + esc(todayISO()) + '</div>' +
       rpTableHtml(m, true) + '<div class="note">' + esc(m.note || "") + '</div></body></html>';
@@ -7106,7 +7107,7 @@ function saveSettings() {
     const m = RP.last || rpModel();
     if (!(window.ExcelJS && window.ExcelJS.Workbook)) { toast("مكتبة Excel لسه ما اتحمّلتش — جرّب كمان لحظة.", "warning"); return; }
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet(m.sheet || "تقرير", { views: [{ rightToLeft: true }] });
+    const ws = wb.addWorksheet(m.sheet || "تقرير", { views: [{ rightToLeft: true, state: "frozen", ySplit: 5 }], pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } } });
     ws.addRow([rpOrg()]).font = { bold: true, size: 14 };
     ws.addRow([m.title]).font = { bold: true, size: 12 };
     ws.addRow([rpPeriodLabel() + " — " + todayISO()]);
@@ -7117,6 +7118,8 @@ function saveSettings() {
       if (r.cls === "total" || r.cls === "group") row.font = { bold: true };
       row.eachCell((c, i) => { if (i - 1 >= m.numFrom && typeof c.value === "number") c.numFmt = "#,##0.00"; });
     });
+    try { ws.autoFilter = { from: { row: 5, column: 1 }, to: { row: 5, column: m.head.length } }; } catch (e) { }
+    try { ws.headerFooter = { oddHeader: "&C" + (m.title || ""), oddFooter: "&L" + rpOrg() + "&R&P / &N" }; } catch (e) { }
     ws.addRow([]); ws.addRow([m.note || ""]);
     (m.widths || []).forEach((w, i) => { ws.getColumn(i + 1).width = w; });
     const buf = await wb.xlsx.writeBuffer();
