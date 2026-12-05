@@ -6715,6 +6715,8 @@ function saveSettings() {
   // ===== ميزان المراجعة =====
   function rpModelTB() {
     const agg = rpAgg(RP.from, RP.to);
+    const crTB = rpCmpRange();
+    const caggTB = crTB ? rpAgg(crTB.from, crTB.to) : null;
     const rows = [];
     const tot = { od: 0, oc: 0, d: 0, c: 0, cd: 0, cc: 0 };
     let unmapped = 0;
@@ -6725,14 +6727,31 @@ function saveSettings() {
       if (!rpR(e.od) && !rpR(e.oc) && !rpR(e.d) && !rpR(e.c)) return;
       const r = { od: open > 0 ? open : 0, oc: open < 0 ? -open : 0, d: rpR(e.d), c: rpR(e.c), cd: close > 0 ? close : 0, cc: close < 0 ? -close : 0 };
       Object.keys(tot).forEach((k) => { tot[k] = rpR(tot[k] + r[k]); });
-      rows.push({ cells: [String(a.code || ""), a.nameAr || "", r.od, r.oc, r.d, r.c, r.cd, r.cc] });
+      const cells = [String(a.code || ""), a.nameAr || "", r.od, r.oc, r.d, r.c, r.cd, r.cc];
+      if (caggTB) {
+        const e2 = caggTB[a.id] || { od: 0, oc: 0, d: 0, c: 0 };
+        const open2 = rpR(e2.od - e2.oc), close2 = rpR(open2 + e2.d - e2.c);
+        cells.push(close2 > 0 ? close2 : 0, close2 < 0 ? -close2 : 0);
+      }
+      rows.push({ cells: cells });
     });
     const okOpen = Math.abs(tot.od - tot.oc) < 0.01, okMove = Math.abs(tot.d - tot.c) < 0.01, okClose = Math.abs(tot.cd - tot.cc) < 0.01;
-    rows.push({ cls: "total", cells: ["", "الإجمالي", tot.od, tot.oc, tot.d, tot.c, tot.cd, tot.cc] });
+    const totCells = ["", "الإجمالي", tot.od, tot.oc, tot.d, tot.c, tot.cd, tot.cc];
+    if (caggTB) {
+      let cd2 = 0, cc2 = 0;
+      Object.keys(agg).forEach((id) => {
+        const e2 = caggTB[id] || { od: 0, oc: 0, d: 0, c: 0 };
+        const close2 = rpR((e2.od - e2.oc) + e2.d - e2.c);
+        cd2 = rpR(cd2 + (close2 > 0 ? close2 : 0)); cc2 = rpR(cc2 + (close2 < 0 ? -close2 : 0));
+      });
+      totCells.push(cd2, cc2);
+    }
+    rows.push({ cls: "total", cells: totCells });
     return {
       key: "tb", title: "ميزان المراجعة", sheet: "ميزان المراجعة",
-      head: ["الكود", "الحساب", "افتتاحي مدين", "افتتاحي دائن", "حركة مدين", "حركة دائن", "ختامي مدين", "ختامي دائن"],
-      widths: [12, 36, 15, 15, 15, 15, 15, 15], numFrom: 2, rows: rows, tot: tot, ok: okOpen && okMove && okClose,
+      head: caggTB ? ["الكود", "الحساب", "افتتاحي مدين", "افتتاحي دائن", "حركة مدين", "حركة دائن", "ختامي مدين", "ختامي دائن", "ختامي مدين (" + rpCmpLabel() + ")", "ختامي دائن (" + rpCmpLabel() + ")"]
+        : ["الكود", "الحساب", "افتتاحي مدين", "افتتاحي دائن", "حركة مدين", "حركة دائن", "ختامي مدين", "ختامي دائن"],
+      widths: caggTB ? [12, 34, 14, 14, 14, 14, 14, 14, 18, 18] : [12, 36, 15, 15, 15, 15, 15, 15], numFrom: 2, rows: rows, tot: tot, ok: okOpen && okMove && okClose,
       note: (okOpen && okMove && okClose) ? "✓ الميزان متوازن: إجمالي المدين = إجمالي الدائن (افتتاحي وحركة وختامي)." + (unmapped ? " (فيه " + unmapped + " سطر على حساب مش موجود في الدليل — ظاهر بعلامة ⚠️)" : "") :
         "⚠️ الميزان غير متوازن — فرق الافتتاحي " + fmt(rpR(tot.od - tot.oc)) + " | الحركة " + fmt(rpR(tot.d - tot.c)) + " | الختامي " + fmt(rpR(tot.cd - tot.cc)) + " ج.م. راجع القيود."
     };
@@ -7041,7 +7060,7 @@ function saveSettings() {
     }
     lazyRelease("accReports");
     try {
-      if (RP.tab === "is") {
+      if (RP.tab === "is" || RP.tab === "tb") {
         let sel = ov.querySelector("#rpCmp");
         if (!sel) {
           const host = ov.querySelector("#rpTo");
@@ -27563,7 +27582,7 @@ id: nextVoucherId(),
   }
   function cashUnlinkedTotal(type) { return bsRound(cashUnlinkedAccounts(type).reduce(function (m, x) { return m + x.v; }, 0)); }
   function cashUnlinkedRows(type) {
-    return cashUnlinkedAccounts(type).map(function (x) { return [(x.a.nameAr || "") + " (" + (x.a.code || "") + ") — رصيد في الدليل مش مربوط بخزينة", x.v]; });
+    return cashUnlinkedAccounts(type).map(function (x) { return [(x.a.nameAr || "") + " (" + (x.a.code || "") + ") — رصيد غير مربوط بخزينة", x.v]; });
   }
   /* 🆕 بناء 392: حركة على حساب تجميعي (أب/مجموعة) ما بتوصلش لإجمالي مجموعتها.
      بتظهر كسطر تحذيري فقط، وبدون أي تأثير على أي إجمالي أو ربح أو حقوق ملكية. */
