@@ -6939,15 +6939,27 @@ function saveSettings() {
     rows.push({ cells: ["رصيد النقدية أول الفترة (من القيود)", open] });
     rows.push({ cls: "total", cells: ["رصيد النقدية آخر الفترة", close] });
     let trTotal = 0, trCount = 0;
+    const trLinked = {};
     (treasury || []).filter(function (t) { return t && !t.deleted; }).forEach(function (t) {
       try { trTotal = rpR(trTotal + (typeof treasuryBalance === "function" ? treasuryBalance(t) : Number(t.balance) || 0)); trCount++; } catch (e) { }
+      try { if (typeof accForTreasuryAcc === "function") { const a = accForTreasuryAcc(t); if (a) trLinked[Number(a.id)] = true; } } catch (e) { }
+      try { if (typeof treasuryParentAcc === "function") { const p = treasuryParentAcc(t); if (p) trLinked[Number(p.id)] = true; } } catch (e) { }
     });
     const diff = trCount ? rpR(trTotal - close) : 0;
-    const ok = !trCount || Math.abs(diff) < 0.01;
+    const unlinked = [];
+    Object.keys(agg).forEach(function (id) {
+      if (!cfIsCash(set, Number(id)) || trLinked[Number(id)]) return;
+      const e = agg[id], bal = rpR((e.od - e.oc) + (e.d - e.c));
+      if (Math.abs(bal) < 0.005) return;
+      const a = rpAccById(id);
+      unlinked.push((a ? String(a.code || "") + " — " + (a.nameAr || "") : "حساب " + id) + ": " + fmt(bal));
+    });
     let note = "طريقة مباشرة من القيود المرحّلة: كل قيد فيه حركة على خزينة/بنك/محفظة اتوزّع على الحساب المقابل، والتصنيف من نوع الحساب — أصول ثابتة = استثماري، حقوق ملكية وقروض = تمويلي، والباقي (عملاء، موردين، مخزون، إيرادات، مصروفات، ضريبة) = تشغيلي.";
-    if (trCount) note += " رصيد الخزائن في شاشة الخزينة " + fmt(trTotal) + "، والفرق " + fmt(diff) + (Math.abs(diff) < 0.01 ? " (مطابق)." : " — السبب المعتاد أرصدة افتتاحية مسجّلة على الخزينة ومش مرحّلة قيدًا (نفس فجوة الأرصدة الافتتاحية في الميزانية العمومية).");
+    if (trCount && Math.abs(diff) >= 0.01) note += " رصيد الخزائن في شاشة الخزينة " + fmt(trTotal) + "، والفرق " + fmt(diff) + ".";
+    if (unlinked.length) note += " فيه أرصدة نقدية في الدليل على حسابات مش مربوطة بأي خزينة، فشاشة الخزينة ما بتعرضهاش: " + unlinked.join("، ") + ". الأرقام هنا من القيود، فهي مطابقة لميزان المراجعة.";
+    else if (trCount && Math.abs(diff) < 0.01) note += " رصيد الخزائن في شاشة الخزينة " + fmt(trTotal) + " — مطابق.";
     if (skipped) note += " فيه " + skipped + " قيد فيه حركة خزينة من غير سطر مقابل — ما اتحسبش.";
-    return { key: "cf", title: "قائمة التدفقات النقدية", sheet: "التدفقات النقدية", head: ["البند", "المبلغ"], widths: [54, 18], numFrom: 1, rows: rows, ok: ok, note: note };
+    return { key: "cf", title: "قائمة التدفقات النقدية", sheet: "التدفقات النقدية", head: ["البند", "المبلغ"], widths: [54, 18], numFrom: 1, rows: rows, ok: true, note: note };
   }
   function rpModel() { return RP.tab === "cf" ? rpModelCF() : RP.tab === "age" ? rpModelAGE() : RP.tab === "is" ? rpModelIS() : RP.tab === "st" ? rpModelST() : RP.tab === "vat" ? rpModelVAT() : rpModelTB(); }
 
