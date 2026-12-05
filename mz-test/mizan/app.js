@@ -27506,7 +27506,14 @@ id: nextVoucherId(),
       if (!a || a.isActive === false) return;
       const c = String(a.code || "");
       if (/^1\.1\.[123]($|\.)/.test(c)) return;
-      if (!(bsHasChild(a) || a.type === "group" || a.type === "?")) return;
+      /* الحسابات اللي نوعها إيراد/مصروف بتتجمع بنوعها في الربح، فحركتها محسوبة أصلًا.
+         اللي بيسقط فعلًا: حساب تجميعي (group/?)، أو حساب أب في الأصول/الالتزامات/حقوق الملكية
+         (لأن بنود المركز المالي بتتبني من الأوراق فقط). */
+      const tp = String(a.type || "");
+      if (tp === "revenue" || tp === "expense") return;
+      const hasKids = bsHasChild(a);
+      if (tp === "asset" || tp === "liability" || tp === "equity") { if (!hasKids) return; }
+      else if (!hasKids) return;
       let cur = 0;
       try { cur = Number(accountCurrent(a)) || 0; } catch (e) { return; }
       if (Math.abs(cur) < 0.005) return;
