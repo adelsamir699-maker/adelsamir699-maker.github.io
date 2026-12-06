@@ -33999,7 +33999,7 @@ const pwEye = document.getElementById("btnShowPass");
     const until = end ? daysUntil(end) : null;
     const dead = o.plan_status === "expired" || (until !== null && until < 0);
     const btns = '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
-      (LIC_DL_URL ? '<a class="btn small dark" href="' + LIC_DL_URL + '" target="_blank" rel="noopener" download title="النسخة المكتبية 1.0.2 — ملف واحد" onclick="event.stopPropagation()">⬇️ النسخة المكتبية</a>' : '') +
+      (LIC_DL_URL ? '<a class="btn small dark" href="' + LIC_DL_URL + '" target="_blank" rel="noopener" download title="'+ LIC_NAME +' المكتبي 1.0.2 — ملف واحد" onclick="event.stopPropagation()">⬇️ النسخة المكتبية</a>' : '') +
       '<button class="btn small blue" type="button" onclick="event.stopPropagation();window.__licCopy(\'' + orgId + '\')" title="انسخ رسالة التفعيل للعميل">📋 رسالة التفعيل</button>' +
       (o.protected ? "" : (dead
         ? '<button class="btn small teal" type="button" onclick="event.stopPropagation();window.__licRestore(\'' + orgId + '\')" title="إرجاع تاريخ الاشتراك المحفوظ">✅ إرجاع التفعيل</button>'
@@ -34015,7 +34015,11 @@ const pwEye = document.getElementById("btnShowPass");
      لحد تاريخ انتهاء الترخيص اللي معاه (الترخيص الموقّع مش بيتبعت له إلغاء أونلاين). */
   /* 💻 رابط النسخة المكتبية: أصل (asset) واحد في إصدار جيت هب — ملف كامل جاهز، مش أجزاء.
      العميل اللي اشتراكه ساري بيشوفه في حسابه ويحمّله من هنا. */
-  const LIC_DL_URL = "https://github.com/adelsamir699-maker/adelsamir699-maker.github.io/releases/download/v1.0.2/Mizan-1.0.2-win-x64.zip";
+  /* كل موقع بيعرض نسخته المكتبية هو بس: ميزان ← Mizan.exe · فارما ← MizanPharma.exe */
+  const LIC_PH = APP_TAG === "pharma";
+  const LIC_DL_URL = "https://github.com/adelsamir699-maker/adelsamir699-maker.github.io/releases/download/v1.0.2/" + (LIC_PH ? "MizanPharma-1.0.2-win-x64.zip" : "Mizan-1.0.2-win-x64.zip");
+  const LIC_NAME = LIC_PH ? "ميزان فارما" : "ميزان";
+  const LIC_EXE = LIC_PH ? "MizanPharma.exe" : "Mizan.exe";
   /* 🚪 البوابة: الشركة تشوف النسخة المكتبية بس لو اشتراكها مفتوح ومش منتهي.
      بدون تاريخ نهاية = مدى الحياة. الشركة الموقوفة أو المنتهية مش بتشوف أي حاجة. */
   function licEntitled(acc) {
@@ -34032,10 +34036,10 @@ const pwEye = document.getElementById("btnShowPass");
     if (!LIC_DL_URL || !licEntitled(acc)) return "";
     const until = acc.plan_end ? ("الترخيص ساري حتى " + esc(String(acc.plan_end).slice(0, 10))) : "تفعيل مدى الحياة";
     return '<div class="status-note" style="margin-top:10px;border:1px solid var(--line,#d9dee7);border-radius:10px;padding:10px">' +
-      '<b>💻 النسخة المكتبية من ميزان</b><br>' +
+      '<b>💻 النسخة المكتبية من ' + LIC_NAME + '</b><br>' +
       'شركتك مسموح لها بتشغيل النسخة المكتبية — ' + until + '.<br>' +
       '<a class="btn small blue" style="display:inline-block;margin-top:8px" href="' + LIC_DL_URL + '" target="_blank" rel="noopener" download>⬇️ تنزيل النسخة المكتبية</a>' +
-      '<div style="margin-top:8px">بعد التنزيل: فك الضغط، افتح <b>Mizan.exe</b>، اكتب اسم مستخدم الشركة وكلمة المرور، واضغط «تفعيل بالحساب». الإنترنت مطلوب وقت التفعيل بس.</div>' +
+      '<div style="margin-top:8px">بعد التنزيل: فك الضغط، افتح <b>' + LIC_EXE + '</b>، اكتب اسم مستخدم الشركة وكلمة المرور، واضغط «تفعيل بالحساب». الإنترنت مطلوب وقت التفعيل بس.</div>' +
       '</div>';
   }
   function licSavedEnd(orgId) { try { const m = JSON.parse(localStorage.getItem("mz_lic_end_saved") || "{}"); return m[orgId] || ""; } catch (e) { return ""; } }
@@ -34055,10 +34059,10 @@ const pwEye = document.getElementById("btnShowPass");
     const o = licFindOrg(orgId);
     const user = o.admin_username || "";
     const lines = [
-      "خطوات تفعيل النسخة المكتبية من ميزان:",
-      LIC_DL_URL ? ("1) نزّل النسخة من: " + LIC_DL_URL) : "1) النسخة المكتبية هتوصلك من ميزان على واتس.",
+      "خطوات تفعيل النسخة المكتبية من " + LIC_NAME + ":",
+      LIC_DL_URL ? ("1) نزّل النسخة من: " + LIC_DL_URL) : "1) النسخة المكتبية هتوصلك من " + LIC_NAME + " على واتس.",
       "2) افتح البرنامج — هتظهر شاشة تفعيل.",
-      "3) اكتب اسم مستخدم الشركة" + (user ? " (" + user + ")" : "") + " وكلمة المرور اللي بتدخل بيهم على ميزان.",
+      "3) اكتب اسم مستخدم الشركة" + (user ? " (" + user + ")" : "") + " وكلمة المرور اللي بتدخل بيهم على " + LIC_NAME + ".",
       "4) اضغط «تفعيل بالحساب».",
       "الإنترنت مطلوب مرة واحدة وقت التفعيل بس. بعد كده البرنامج بيفتح بدون إنترنت."
     ];
