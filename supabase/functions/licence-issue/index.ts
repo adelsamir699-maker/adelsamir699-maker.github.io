@@ -10,7 +10,8 @@
 //   canon(payload) = JSON بمفاتيح مرتبة، ثم Ed25519، ثم base64.
 // أي اختلاف في الترتيب أو الترميز = «bad_signature» عند العميل.
 
-const OWNER_EMAIL = (Deno.env.get("MIZAN_OWNER_EMAIL") || "adel@mizan.app").trim().toLowerCase();
+/* المالك ثابت بالـuid — مفيش سيكرت تاني غير مفتاح التوقيع. */
+const OWNER_UID = "153f6644-6703-4e3d-b3bf-9790cf07fa24";
 const PRIV_PEM = Deno.env.get("MIZAN_LICENCE_KEY") || "";
 
 const CORS = {
@@ -74,18 +75,18 @@ Deno.serve(async (req: Request) => {
   const auth = req.headers.get("Authorization") || "";
   const jwt = auth.replace(/^Bearer\s+/i, "");
   if (!jwt) return json({ ok: false, error: "no_auth" }, 401);
-  let email = "";
+  let sub = "";
   try {
     const parts = jwt.split(".");
     if (parts.length < 2) throw new Error("bad jwt");
     const claims = JSON.parse(new TextDecoder().decode(b64ToBytes(parts[1].replace(/-/g, "+").replace(/_/g, "/"))));
-    email = String(claims.email || "").trim().toLowerCase();
+    sub = String(claims.sub || "").trim().toLowerCase();
     const exp = Number(claims.exp || 0);
     if (exp && Date.now() / 1000 > exp) return json({ ok: false, error: "expired" }, 401);
   } catch (_e) {
     return json({ ok: false, error: "bad_auth" }, 401);
   }
-  if (!email || email !== OWNER_EMAIL) return json({ ok: false, error: "not_owner" }, 403);
+  if (!sub || sub !== OWNER_UID) return json({ ok: false, error: "not_owner" }, 403);
 
   /* 2) المدخلات */
   let body: Record<string, unknown>;
