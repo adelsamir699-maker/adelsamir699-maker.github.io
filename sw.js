@@ -38,19 +38,24 @@ const SHELL_FILES = [
   { path: "vendor/html2canvas.min.js", v: true },
   { path: "app.js", v: true },
   { path: "updates-publish.js", v: true },
-  { path: "theme.js", v: true }
+  { path: "theme.js", v: true },
+  { path: "icons/icon-180.png", v: false },
+  { path: "icons/icon-192.png", v: false }
 ];
 
 function shellUrl(f) {
   return f.v ? (f.path + "?v=" + SW_VERSION) : f.path;
 }
 
-function shellPaths() {
-  const set = {};
-  SHELL_FILES.forEach(function (f) { set[f.path] = true; });
-  set["index.html"] = true;
-  set[""] = true;
-  return set;
+/* البرنامج بينشر على مسارين: جذر النطاق (ميزان) و /mizan-pharma-site/ (فارما).
+   فالمطابقة بتحصل بآخر جزء من المسار، والكاش بيتخزن بمفتاح نسبي للـSW نفسه. */
+function shellFileFor(pathname) {
+  const p = String(pathname || "").replace(/^\//, "");
+  for (let i = 0; i < SHELL_FILES.length; i++) {
+    const f = SHELL_FILES[i];
+    if (p === f.path || p.slice(-(f.path.length + 1)) === "/" + f.path) return f;
+  }
+  return null;
 }
 
 /* التحميل المسبق: كل ملف لوحده، وفشل ملف ما يفشّلش التثبيت كله. */
@@ -62,7 +67,13 @@ async function precacheShell() {
   await Promise.all(jobs.map(async function (j) {
     try {
       const res = await fetch(new Request(j.url, { cache: "reload" }));
-      if (res && res.ok) await cache.put(j.key, res.clone());
+      if (!res || !res.ok) return;
+      if (j.url.indexOf("vendor/") === 0) {
+        const vc = await caches.open(VENDOR_CACHE);
+        await vc.put(j.key, res.clone());
+      } else {
+        await cache.put(j.key, res.clone());
+      }
     } catch (e) { /* تجاهل: ملف واحد مش موجود ما يوقفش التثبيت */ }
   }));
 }
@@ -160,11 +171,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   /* ملفات الهيكل: من الكاش (نفس البناء) وإلا الشبكة. */
-  const last = u.pathname.split("/").pop();
-  if (shellPaths()[last]) {
+  const sf = shellFileFor(u.pathname);
+  if (sf) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL_CACHE);
-      const hit = await cache.match(req, { ignoreSearch: true });
+      const hit = await cache.match(sf.path, { ignoreSearch: true });
       if (hit) return hit;
       try { return await fetch(req); } catch (e) { return Response.error(); }
     })());
