@@ -33985,8 +33985,75 @@ const pwEye = document.getElementById("btnShowPass");
         state = '<span class="badge-ok">مفتوح حتى ' + esc(end) + "</span>";
       }
     }
-    return state + '<div class="login-sub" style="margin-top:4px">حتى ' + seats + " حساب</div>";
+    const orgId = o.org_id;
+    const until = end ? daysUntil(end) : null;
+    const dead = o.plan_status === "expired" || (until !== null && until < 0);
+    const btns = '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button class="btn small blue" type="button" onclick="event.stopPropagation();window.__licCopy(\'' + orgId + '\')" title="انسخ رسالة التفعيل للعميل">📋 رسالة التفعيل</button>' +
+      (o.protected ? "" : (dead
+        ? '<button class="btn small teal" type="button" onclick="event.stopPropagation();window.__licRestore(\'' + orgId + '\')" title="إرجاع تاريخ الاشتراك المحفوظ">✅ إرجاع التفعيل</button>'
+        : '<button class="btn small red" type="button" onclick="event.stopPropagation();window.__licRevoke(\'' + orgId + '\')" title="إيقاف التفعيل على الأجهزة الجديدة والتجديدات">⛔ إيقاف التفعيل</button>')) +
+      "</div>";
+    return state + '<div class="login-sub" style="margin-top:4px">حتى ' + seats + " حساب</div>" + btns;
   }
+
+  /* 🖥️ الترخيص: رسالة التفعيل للعميل + إيقاف/إرجاع التفعيل.
+     الإيقاف بيمشي على نفس المسار المعتمد لتعديل الاشتراك (تاريخ نهاية قبل النهاردة)،
+     والتاريخ القديم بيتحفظ على جهاز المالك علشان زرار الإرجاع يرجّعه زي ما كان.
+     أثره: أي تفعيل جديد أو تجديد بعد كده بيترفض؛ الجهاز اللي اتفعّل قبل كده بيفضل شغال
+     لحد تاريخ انتهاء الترخيص اللي معاه (الترخيص الموقّع مش بيتبعت له إلغاء أونلاين). */
+  const LIC_DL_URL = ""; /* رابط النسخة المكتبية — يتحدد لحظة النشر */
+  function licSavedEnd(orgId) { try { const m = JSON.parse(localStorage.getItem("mz_lic_end_saved") || "{}"); return m[orgId] || ""; } catch (e) { return ""; } }
+  function licStoreEnd(orgId, end) {
+    try {
+      const m = JSON.parse(localStorage.getItem("mz_lic_end_saved") || "{}");
+      if (end) m[orgId] = end; else delete m[orgId];
+      localStorage.setItem("mz_lic_end_saved", JSON.stringify(m));
+    } catch (e) { }
+  }
+  function licFindOrg(orgId) {
+    const list = window.__admOrgs || [];
+    for (let i = 0; i < list.length; i++) { if (list[i] && list[i].org_id === orgId) return list[i]; }
+    return { org_id: orgId };
+  }
+  window.__licCopy = function (orgId) {
+    const o = licFindOrg(orgId);
+    const user = o.admin_username || "";
+    const lines = [
+      "خطوات تفعيل النسخة المكتبية من ميزان:",
+      LIC_DL_URL ? ("1) نزّل النسخة من: " + LIC_DL_URL) : "1) النسخة المكتبية هتوصلك من ميزان على واتس.",
+      "2) افتح البرنامج — هتظهر شاشة تفعيل.",
+      "3) اكتب اسم مستخدم الشركة" + (user ? " (" + user + ")" : "") + " وكلمة المرور اللي بتدخل بيهم على ميزان.",
+      "4) اضغط «تفعيل بالحساب».",
+      "الإنترنت مطلوب مرة واحدة وقت التفعيل بس. بعد كده البرنامج بيفتح بدون إنترنت."
+    ];
+    const txt = lines.join("\n");
+    try { navigator.clipboard.writeText(txt); alert("اتنسخت رسالة التفعيل — الصقها للعميل على واتس."); }
+    catch (e) { alert(txt); }
+  };
+  window.__licRevoke = function (orgId) {
+    const o = licFindOrg(orgId);
+    const cur = String(o.plan_end || "").slice(0, 10);
+    if (!confirm("إيقاف تفعيل «" + (o.org_name || orgId) + "»؟\n\nأي تفعيل جديد أو تجديد بعد كده هيترفض. الأجهزة اللي متفعلة قبل كده بتفضل شغالة لحد تاريخ انتهاء ترخيصها." + (cur ? "\n\nتاريخ النهاية الحالي (" + cur + ") هيتحفظ علشان ترجّعه بزرار «إرجاع التفعيل»." : ""))) return;
+    const y = new Date(Date.now() - 86400000);
+    const back = y.getFullYear() + "-" + String(y.getMonth() + 1).padStart(2, "0") + "-" + String(y.getDate()).padStart(2, "0");
+    licStoreEnd(orgId, cur);
+    DATA.adminSetOrg(orgId, o.plan_start || null, back, o.locked, null).then(function () {
+      alert("اتوقف التفعيل.");
+      renderAdminOrgs();
+    }, function (e) { alert("تعذّر الإيقاف: " + ((e && e.message) || e)); });
+  };
+  window.__licRestore = function (orgId) {
+    const o = licFindOrg(orgId);
+    const back = licSavedEnd(orgId);
+    if (!back) { alert("مفيش تاريخ محفوظ للشركة دي على الجهاز ده. ظبّط تاريخ النهاية من «بيانات الشركة»."); return; }
+    if (!confirm("إرجاع تاريخ نهاية الاشتراك إلى " + back + "؟")) return;
+    DATA.adminSetOrg(orgId, o.plan_start || null, back, o.locked, null).then(function () {
+      licStoreEnd(orgId, "");
+      alert("اترجع التفعيل.");
+      renderAdminOrgs();
+    }, function (e) { alert("تعذّر الإرجاع: " + ((e && e.message) || e)); });
+  };
 
   function renderAdminOrgs() {
     const box = $("#adminList");
@@ -33995,6 +34062,7 @@ const pwEye = document.getElementById("btnShowPass");
     // عشان عمود «المزايا» يورّي المحفوظ فعلًا مش كلام عام.
     Promise.all([loadOrgFeats(), DATA.adminOrgs()]).then((res) => {
       const list = res[1] || [];
+      window.__admOrgs = list;
       renderAdminStats(list);
       renderAdminAlerts(list);
       paintAdminOrgTable(list);
