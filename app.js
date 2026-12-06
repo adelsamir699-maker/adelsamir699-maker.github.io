@@ -33929,7 +33929,7 @@ const pwEye = document.getElementById("btnShowPass");
     let h = '<p class="login-sub" style="margin-bottom:8px">💡 اضغط على أي شركة <b>ضغطتين</b> (دبل كليك) لفتح شاشة بياناتها وتعديلها في أي وقت.</p>' +
       '<table class="data-table"><thead><tr>' +
       '<th>الشركة</th><th>يوزر نيم</th><th>تليفون المسئول</th><th>المالك</th><th>الأعضاء</th><th>من تاريخ</th><th>إلى تاريخ</th>' +
-      '<th>الحالة</th><th>آخر اتصال</th><th>المزايا</th><th>إجراءات</th></tr></thead><tbody>';
+      '<th>الحالة</th><th>🖥️ النسخة المكتبية</th><th>آخر اتصال</th><th>المزايا</th><th>إجراءات</th></tr></thead><tbody>';
     filtered.forEach((o) => {
       // 🛡 بند 17: حالة الصف من مصدر التصنيف الواحد (شركة المالك = نشطة بلا تاريخ)
       const status = subStatusBadge(o);
@@ -33942,6 +33942,7 @@ const pwEye = document.getElementById("btnShowPass");
         "<td>" + subDateCell(o, o.plan_start) + "</td>" +
         "<td>" + subDateCell(o, o.plan_end) + "</td>" +
         "<td>" + status + "</td>" +
+        "<td>" + desktopLicCell(o) + "</td>" +
         '<td style="white-space:nowrap">' + (o.online
           ? '<span style="color:var(--success);font-weight:800">🟢 متصل الآن</span>'
           : '<span style="color:#ff5b5b;font-weight:800">' + (o.last_seen ? fmtDateTime(o.last_seen) : "لم يتصل بعد") + "</span>") + "</td>" +
@@ -33959,6 +33960,32 @@ const pwEye = document.getElementById("btnShowPass");
     });
     h += "</tbody></table>";
     box.innerHTML = h;
+  }
+
+
+  /* 🖥️ النسخة المكتبية: التفعيل بقى ذاتي — العميل بيسجّل دخول بحساب شركته من جوّه البرنامج،
+     والدالة بترجّع ترخيص موقّع بينتهي مع اشتراك الشركة. فمفيش رمز جهاز ولا ملف ترخيص من المالك.
+     الخانة دي بتقول للمالك حالًا: الشركة دي تقدر تفعّل دلوقتي ولا لأ، ومسموح لها كام حساب. */
+  function desktopLicCell(o) {
+    if (!o) return "—";
+    const seats = Number(o.max_members) || 5;
+    const end = o.plan_end ? String(o.plan_end) : "";
+    let state;
+    if (o.protected) {
+      state = '<span class="badge-ok">مدى الحياة (شركة المالك)</span>';
+    } else if (!end) {
+      state = '<span class="badge-ok">مدى الحياة</span>';
+    } else {
+      const until = daysUntil(end);
+      if (o.plan_status === "expired" || (until !== null && until < 0)) {
+        state = '<span class="badge-no">مقفول — الاشتراك منتهي</span>';
+      } else if (until !== null && until <= 7) {
+        state = '<span class="badge-warn">مفتوح — باقي ' + until + ' يوم</span>';
+      } else {
+        state = '<span class="badge-ok">مفتوح حتى ' + esc(end) + "</span>";
+      }
+    }
+    return state + '<div class="login-sub" style="margin-top:4px">حتى ' + seats + " حساب</div>";
   }
 
   function renderAdminOrgs() {
