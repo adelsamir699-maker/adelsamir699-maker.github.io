@@ -1694,6 +1694,7 @@
       statusRow("الباقي", days) +
       statusRow("آخر تحقق", statusTime(lastPlanCheckedAt)) +
       (acc.reason && acc.reason !== "ok" ? '<div class="status-note">سبب الإيقاف: ' + esc(acc.reason) + '</div>' : "") +
+      licCustomerHtml(acc) +
       '</div>';
   }
   function bindStatusButtons() {
@@ -33989,6 +33990,7 @@ const pwEye = document.getElementById("btnShowPass");
     const until = end ? daysUntil(end) : null;
     const dead = o.plan_status === "expired" || (until !== null && until < 0);
     const btns = '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
+      (LIC_DL_URL ? '<a class="btn small dark" href="' + LIC_DL_URL + '" target="_blank" rel="noopener" download title="النسخة المكتبية 1.0.2 — ملف واحد" onclick="event.stopPropagation()">⬇️ النسخة المكتبية</a>' : '') +
       '<button class="btn small blue" type="button" onclick="event.stopPropagation();window.__licCopy(\'' + orgId + '\')" title="انسخ رسالة التفعيل للعميل">📋 رسالة التفعيل</button>' +
       (o.protected ? "" : (dead
         ? '<button class="btn small teal" type="button" onclick="event.stopPropagation();window.__licRestore(\'' + orgId + '\')" title="إرجاع تاريخ الاشتراك المحفوظ">✅ إرجاع التفعيل</button>'
@@ -34002,7 +34004,31 @@ const pwEye = document.getElementById("btnShowPass");
      والتاريخ القديم بيتحفظ على جهاز المالك علشان زرار الإرجاع يرجّعه زي ما كان.
      أثره: أي تفعيل جديد أو تجديد بعد كده بيترفض؛ الجهاز اللي اتفعّل قبل كده بيفضل شغال
      لحد تاريخ انتهاء الترخيص اللي معاه (الترخيص الموقّع مش بيتبعت له إلغاء أونلاين). */
-  const LIC_DL_URL = ""; /* رابط النسخة المكتبية — يتحدد لحظة النشر */
+  /* 💻 رابط النسخة المكتبية: أصل (asset) واحد في إصدار جيت هب — ملف كامل جاهز، مش أجزاء.
+     العميل اللي اشتراكه ساري بيشوفه في حسابه ويحمّله من هنا. */
+  const LIC_DL_URL = "https://github.com/adelsamir699-maker/adelsamir699-maker.github.io/releases/download/v1.0.2/Mizan-1.0.2-win-x64.zip";
+  /* 🚪 البوابة: الشركة تشوف النسخة المكتبية بس لو اشتراكها مفتوح ومش منتهي.
+     بدون تاريخ نهاية = مدى الحياة. الشركة الموقوفة أو المنتهية مش بتشوف أي حاجة. */
+  function licEntitled(acc) {
+    if (!acc) return false;
+    if (acc.is_superadmin) return true;
+    if (!acc.allowed) return false;
+    if (!acc.plan_end) return true;
+    const end = new Date(String(acc.plan_end).slice(0, 10) + "T00:00:00");
+    if (isNaN(end.getTime())) return false;
+    const now = new Date(); now.setHours(0, 0, 0, 0);
+    return end.getTime() >= now.getTime();
+  }
+  function licCustomerHtml(acc) {
+    if (!LIC_DL_URL || !licEntitled(acc)) return "";
+    const until = acc.plan_end ? ("الترخيص ساري حتى " + esc(String(acc.plan_end).slice(0, 10))) : "تفعيل مدى الحياة";
+    return '<div class="status-note" style="margin-top:10px;border:1px solid var(--line,#d9dee7);border-radius:10px;padding:10px">' +
+      '<b>💻 النسخة المكتبية من ميزان</b><br>' +
+      'شركتك مسموح لها بتشغيل النسخة المكتبية — ' + until + '.<br>' +
+      '<a class="btn small blue" style="display:inline-block;margin-top:8px" href="' + LIC_DL_URL + '" target="_blank" rel="noopener" download>⬇️ تنزيل النسخة المكتبية</a>' +
+      '<div style="margin-top:8px">بعد التنزيل: فك الضغط، افتح <b>Mizan.exe</b>، اكتب اسم مستخدم الشركة وكلمة المرور، واضغط «تفعيل بالحساب». الإنترنت مطلوب وقت التفعيل بس.</div>' +
+      '</div>';
+  }
   function licSavedEnd(orgId) { try { const m = JSON.parse(localStorage.getItem("mz_lic_end_saved") || "{}"); return m[orgId] || ""; } catch (e) { return ""; } }
   function licStoreEnd(orgId, end) {
     try {
