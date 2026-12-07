@@ -1263,13 +1263,23 @@
         c.from("delete_audit").insert(row).select("id").then(function (res) {
           try {
             var id = res && res.data && res.data[0] && res.data[0].id;
-            if (id != null) { (auditPending[k] = auditPending[k] || []).push(id); }
+            if (id != null) {
+              var done = auditOutcome[k];
+              if (done) {
+                /* 🧱 بناء 445: النتيجة وصلت قبل ما السطر يتكتب (سباق) ⇒ بتتطبق دلوقتي. */
+                delete auditOutcome[k];
+                try { c.from("delete_audit").update({ outcome: done.outcome, note: done.note || null, resolved_at: new Date().toISOString() }).eq("id", id).then(function () { }, function () { }); } catch (e) { }
+                return;
+              }
+              (auditPending[k] = auditPending[k] || []).push(id);
+            }
           } catch (e) { }
         }, function () { });
       } catch (e) { }
     } catch (e) { }
   }
   var auditPending = {};
+  var auditOutcome = {};
   /* 🧱 بناء 444: النتيجة بتتكتب بعد ما الدفعة ترجع — applied لو الحذف وصل، rejected
      مع سبب السيرفر لو اترفض. عشان الجدول يجاوب «اتشال إيه» مش «اتطلب إيه». */
   function auditResolve(name, ids, outcome, note) {
@@ -1279,7 +1289,11 @@
       (ids || []).forEach(function (id) {
         var k = String(name) + ":" + Number(id);
         var rows = auditPending[k] || [];
-        if (!rows.length) return;
+        if (!rows.length) {
+          /* 🧱 بناء 445: السطر لسه ما اتكتبش ⇒ بنحفظ النتيجة وتتطبق أول ما يوصل رقمه. */
+          auditOutcome[k] = { outcome: String(outcome), note: note ? String(note).slice(0, 200) : null };
+          return;
+        }
         delete auditPending[k];
         try {
           c.from("delete_audit").update({ outcome: String(outcome), note: note ? String(note).slice(0, 200) : null, resolved_at: new Date().toISOString() }).in("id", rows).then(function () { }, function () { });
