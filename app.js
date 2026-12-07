@@ -33336,6 +33336,11 @@ const pwEye = document.getElementById("btnShowPass");
       DATA.requestAccess().then((acc) => {
         if (!accessGranted(acc)) { showDeny(acc); return; }
         hideLoginExpiry();
+        /* 🔄 بناء 456: مالك الشركة لازم يختم بصمة التفريغ زي أي دخول عادي.
+           قبل كده المسار ده (شاشة «حسابات شركتك») كان بيرجع قبل applyResetEpoch، فالجهاز
+           ما بيعرفش بصمة الشركة ومابيبعتش هيدر x-mizan-epoch — ولو الشركة معمولها تفريغ من
+           المالك السيرفر يرفض كل كتابة بـ STALE_RESET_EPOCH، ومنها إنشاء حسابات الموظفين. */
+        try { applyResetEpoch(acc); } catch (e) { }
         // 🛡 بناء 335: عزل الشركات من أول شاشة بعد الدخول (لوحة «حسابات شركتك») مش بس عند
         // «دخول البرنامج»: أي حالة محلية من شركة تانية تتمسح + تتفضّى الشاشات قبل أي عرض.
         try { A.adopting = true; guardOrgSwitch(); } catch (e) { } finally { A.adopting = false; }
