@@ -2268,6 +2268,21 @@
       /* 🧱 بناء 372: قيد مكرر المفتاح كان بيسقّط الدفعة الذرّية كلها للأبد ⇒ مبيعات الجهاز
          ما توصلش السحابة بلا رسالة. نفكّ الصفوف المكررة ونعيد الإرسال مرة واحدة. */
       return send().catch(function (e) {
+        /* 🧱 بناء 451: رقم فاتورة مستخدم على السحابة جوه الدفعة الذرّية — الدفعة كلها بترفض،
+           والسطر الواحد بيوقف رفع الجدول كله (مقاس حيًّا 07/12: فاتورة معلّقة واحدة منعت
+           الفاتورة اللي بعدها من الوصول والسحابة فاضية). بنرفع صفوف الفواتير بس على المسار
+           المرن اللي بيقسّم لحد ما يعزل السطر المرفوض، يسجّل سببه ورقمه، ويرفع الباقي.
+           جداول تانية (زي stock_moves) ممنوع تروح المسار ده — الدفعة الذرّية هي اللي بتمنع
+           تطبيق الحركة مرتين. */
+        var INV451 = { sales: 1, purchases: 1, sale_returns: 1, purchase_returns: 1 };
+        if (useV2 && isInvoiceDupError(e)) {
+          var cl451 = DATA.client();
+          var jobs451 = ops.filter(function (o) { return INV451[o.table] && o.rows && o.rows.length; })
+            .map(function (o) {
+              return upsertRowsResilient(cl451, o.table, o.rows, o.table, null).catch(function () { return []; });
+            });
+          if (jobs451.length) return Promise.all(jobs451).then(function () { throw e; });
+        }
         if (!(useV2 && dupRefError(e))) throw e;
         return resolveBatchDupRefs(DATA.client(), ops, chunks).then(function (n) {
           if (!n) throw e;
