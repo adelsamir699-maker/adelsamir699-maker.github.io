@@ -1839,6 +1839,12 @@
     if (bb0 && bb0.structural && String(bb0.build || "") === String(window.MIZAN_BUILD || "")) {
       /* نفس البناء اللي وقف قبل كده: بنحاول تاني لوحده دلوقتي، والتنبيه بيفضل لحد ما ينجح. */
       batchBanner(true, BATCH_STOP_TEXT);
+      /* مفيش أي محاولة خلال دقيقة = مفيش حاجة معلّقة أصلًا ⇒ التنبيه مالوش لازمة ويتشال. */
+      setTimeout(function () {
+        try {
+          if (batchFail.tries === 0 && !batchFail.structural) { batchBlockClear(); batchBanner(false); }
+        } catch (e) { }
+      }, 60000);
     } else if (bb0) {
       /* بناء جديد = الحالة القديمة مالهاش لازمة؛ التحديث هو اللي بيصلّحها. */
       batchBlockClear();
