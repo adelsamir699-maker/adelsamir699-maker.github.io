@@ -3630,9 +3630,52 @@
   /* 🧱 بناء 451 (قرار المالك 07/12): التوست بيقول الحقيقة وقتها. ممنوع نعلن «تم الحفظ بنجاح»
      لفاتورة لسه على الجهاز. بعد الحفظ بنسأل الحالة الحقيقية (اتأكدت على السحابة؟ فشلت؟ لسه؟)
      ونعلن اللي حصل بالرقم — والكاشير يقفل الدرج وهو عارف فاتورته فين. */
-  /* 🧱 بناء 453: هل الجهاز مسموح له يبيع أوفلاين؟ لازم يكون شايل نطاق أرقام من صاحب الشركة. */
+  /* 🧱 بناء 454: هوية التثبيت + حجز الكود على السيرفر.
+     العلة: الكود والبصمة الاتنين مشتقين من معرّف الجهاز، والنسخة المنسوخة من المتصفح بتورّثه،
+     فجهازين بيبقوا متطابقين في نظر كل الفحوصات. الحل: التثبيت بيحجز كوده على السيرفر مرة،
+     والسيرفر بيرفض حجز تاني لكود لسه شغّال على تثبيت تاني. */
+  function nbInstallId() {
+    let v = "";
+    try { v = localStorage.getItem("mizan_install_v1") || ""; } catch (e) { }
+    if (!v) {
+      v = "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem("mizan_install_v1", v); } catch (e) { }
+    }
+    return v;
+  }
+  function nbClaimKey() { return "mizan_nbclaim_v1:" + String(nbOrgId() || ""); }
+  function nbClaimCache() { try { return JSON.parse(localStorage.getItem(nbClaimKey()) || "null"); } catch (e) { return null; } }
+  function nbClaimOk() {
+    try {
+      const c = nbClaimCache();
+      const code = nbMyCode();
+      return !!(c && c.ok === true && code > 0 && Number(c.code) === Number(code));
+    } catch (e) { return false; }
+  }
+  function nbClaimNow(force) {
+    try {
+      if (!A.online || !window.DATA || !DATA.client) return Promise.resolve(false);
+      const code = nbMyCode();
+      if (!(code > 0)) return Promise.resolve(false);
+      const c = nbClaimCache();
+      const now = Date.now();
+      if (!force && c && Number(c.code) === code && c.ok === true && now - (Number(c.at) || 0) < 300000) return Promise.resolve(true);
+      return Promise.resolve(DATA.client().rpc("mizan_nb_claim", { p_code: code, p_install: nbInstallId(), p_stamp: invDevStamp() })).then(function (r) {
+        const d = (r && r.data) || null;
+        const ok = !!(d && d.ok === true);
+        const rec = { code: code, ok: ok, at: now, error: (d && d.error) || (r && r.error && r.error.message) || "" };
+        try { localStorage.setItem(nbClaimKey(), JSON.stringify(rec)); } catch (e) { }
+        if (!ok && rec.error === "held_by_other") {
+          try { toast("⚠️ نطاق الأرقام " + code + " شغّال على جهاز تاني دلوقتي — البيع أونلاين شغال عادي، لكن الأوفلاين مقفول على الجهاز ده. اقفل البرنامج على الجهاز التاني، أو اطلب من صاحب الشركة يحدد للجهاز نطاق تاني.", "warning"); } catch (e) { }
+        }
+        return ok;
+      }).catch(function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+  /* 🧱 بناء 453/454: هل الجهاز مسموح له يبيع أوفلاين؟ لازم نطاق أرقام من صاحب الشركة **و**
+     حجزه على السيرفر مرة (التثبيت ده هو اللي شايل الكود). */
   function nbOfflineSaleOk453() {
-    try { return !!(nbActive() && nbMyCode()); } catch (e) { return false; }
+    try { return !!(nbActive() && nbMyCode() && nbClaimOk()); } catch (e) { return false; }
   }
 
   function posCloudConfirm451(invId, no) {
@@ -13624,6 +13667,7 @@ function saveSettings() {
       if (_fld450) _fld450.value = _srv450;
       const _old450 = invoiceNoTaken("sale", _srv450, 0);
       if (_old450) posNumberConflictReport(_srv450, _old450);
+      try { nbClaimNow(false); } catch (e) { }
       _no294 = { no: _srv450, seq: 0, takenBefore: 0 };
     } else {
       /* 🧱 بناء 453 (قرار المالك 07/12): بيع أوفلاين من غير نطاق أرقام ممنوع. الجهاز اللي مالوش
@@ -25066,6 +25110,7 @@ id: nextVoucherId(),
       const st = p && p.org && p.org.settings;
       nbApplyCfg(st && st.numBlocks ? st.numBlocks : null);
       try { cwLoad(st); } catch (e) { }
+      try { nbClaimNow(false); } catch (e) { }
       return true;
     }).catch(function () { return false; });
   }
