@@ -3627,6 +3627,31 @@
       : s === "drop" ? '<span class="invq-st wait">🕐 حذفها مستني</span>'
       : '<span class="invq-st wait">🕐 مستني</span>';
   }
+  /* 🧱 بناء 451 (قرار المالك 07/12): التوست بيقول الحقيقة وقتها. ممنوع نعلن «تم الحفظ بنجاح»
+     لفاتورة لسه على الجهاز. بعد الحفظ بنسأل الحالة الحقيقية (اتأكدت على السحابة؟ فشلت؟ لسه؟)
+     ونعلن اللي حصل بالرقم — والكاشير يقفل الدرج وهو عارف فاتورته فين. */
+  function posCloudConfirm451(invId, no) {
+    const id = Number(invId) || 0;
+    if (!(id > 0)) return;
+    const num = String(no || "");
+    let online = true;
+    try { online = !!A.online; } catch (e) { }
+    if (!online) {
+      try { toast("📴 الفاتورة " + num + " محفوظة على الجهاز — أوفلاين، وهتترفع للسحابة أول ما الشبكة ترجع.", "warning"); } catch (e) { }
+      return;
+    }
+    const settle = function (tries) {
+      let st = "wait";
+      try { if (typeof syncedHas === "function" && syncedHas("sales", id)) st = "ok"; } catch (e) { }
+      try { if (st !== "ok" && invQFailedArr("sales").indexOf(id) >= 0) st = "fail"; } catch (e) { }
+      if (st === "ok") { try { toast("✅ الفاتورة " + num + " محفوظة ومتأكدة على السحابة.", "success"); } catch (e) { } return; }
+      if (st === "fail") { try { toast("⚠️ الفاتورة " + num + " محفوظة على الجهاز بس — مرفوعتش للسحابة. شوف «📤 طابور الرفع».", "warning"); } catch (e) { } return; }
+      if (tries > 0) { setTimeout(function () { settle(tries - 1); }, 1500); return; }
+      try { toast("⚠️ الفاتورة " + num + " محفوظة على الجهاز، والرفع لسه ما خلصش — تابعها من «📤 طابور الرفع».", "warning"); } catch (e) { }
+    };
+    setTimeout(function () { settle(5); }, 1500);
+  }
+
   function ensureInvQueueModal() {
     let ov = document.getElementById("mUpQueue");
     if (ov) return ov;
@@ -13750,8 +13775,10 @@ function saveSettings() {
     addActivity("فاتورة مبيعات", "فاتورة " + invoice.invoiceNumber + " - " + cust.nameAr + " - " + fmt(t.grand) + " ج.م (" + payment + ")" +
       (postedJ && postedJ.j ? " - قيد " + postedJ.j.number : ""));
 
-    toast("تم حفظ وتأكيد فاتورة المبيعات بنجاح برقم (" + invoice.invoiceNumber + ")" +
-      (postedJ && postedJ.j ? " وترحيلها للقيود (" + postedJ.j.number + ")" : "") + ".", "success");
+    /* 🧱 بناء 451: التوست الأول بيقول الحقيقة دلوقتي، وبعده النداء بيعلن نتيجة الرفع الحقيقية. */
+    toast("🧾 الفاتورة " + invoice.invoiceNumber + " اتحفظت على الجهاز" +
+      (postedJ && postedJ.j ? " واترحّلت للقيود (" + postedJ.j.number + ")" : "") + " — بنرفعها للسحابة الآن.", "info");
+    try { posCloudConfirm451(invoice.id, invoice.invoiceNumber); } catch (e) { }
     /* 🆕 T3: صاحب الشركة يختار — «نعم» نفتح نافذة الطباعة زي الأول، «لا» رسالة وسط الشاشة بس. */
     /* 🧱 بناء 257 (بند #9): فشل الطباعة كان بيوقف `posNewInvoice()` ⇒ النموذج يفضل بنفس الرقم
        المحفوظ وضغطة تانية تحفظ نسخة تانية. الطباعة آخر خطوة وما ينفعش تمنع التصفير. */
@@ -13760,9 +13787,9 @@ function saveSettings() {
          (والطباعة ما تفتحش لوحدها). لو مقفول، السلوك القديم زي ما هو. */
       if (postSaveBarOn()) {
         showPostSaveBar(invoice);
-        flashCenter("🧾 تم حفظ الفاتورة " + invoice.invoiceNumber + " بنجاح");
+        flashCenter("🧾 الفاتورة " + invoice.invoiceNumber + " محفوظة على الجهاز");
       } else if (autoPrintSaleInvoice()) printInvoice(invoice);
-      else flashCenter("🧾 تم حفظ الفاتورة " + invoice.invoiceNumber + " بنجاح");
+      else flashCenter("🧾 الفاتورة " + invoice.invoiceNumber + " محفوظة على الجهاز");
     } catch (e) {
       console.error("printInvoice:", e);
       toast("⚠️ الفاتورة اتحفظت، لكن الطباعة فشلت — تقدر تطبعها من «استعلام الفواتير».", "warning");
@@ -32080,6 +32107,8 @@ id: nextVoucherId(),
       if (ctx.onConfirm) ctx.onConfirm(addQty);
     });
     $("#btnPosNew").addEventListener("click", posNewInvoiceClean);
+    /* 🧱 بناء 451: الكاشير لازم يقدر يشوف فاتورة لسه ما رفعتش بنفسه، مش من سجل التدقيق بس. */
+    try { const _bq451 = $("#btnPosUpQueue"); if (_bq451) _bq451.addEventListener("click", function () { try { openInvQueue(); } catch (e) { } }); } catch (e) { }
     // 📷 زر المسح في رأس الفاتورة (05/10 ≈18:05) = يجهّز الخانة + يفتح الكاميرا (بناء 144)
     $("#btnPosScanArm").addEventListener("click", posScanArm);
     // 📷 بناء 144: أزرار لوحة الكاميرا (الموبايل) — تقفلها من الزرار أو Escape
