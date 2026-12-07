@@ -38,7 +38,10 @@ done
 
 echo "checks passed: app.js $APP_SIZE bytes, build $N, SW_VERSION $SW, $STAMPS cache stamps"
 if [ "${DRY:-0}" = "1" ]; then echo "dry run: nothing pushed"; exit 0; fi
-SLUG=$(git config --get remote.origin.url | sed -E 's#^https://github.com/##; s#\.git$##')
+ORIGIN=$(git config --get remote.origin.url)
+# build 437: the origin may be https or ssh; the old sed only stripped the https
+# prefix and produced git@github.com:git@github.com:... which github rejects.
+SLUG=$(printf '%s' "$ORIGIN" | sed -E 's#^https://github.com/##; s#^ssh://git@github.com/##; s#^git@github.com:##; s#\.git$##')
 KEY="${MIZAN_SSH_KEY:-$HOME/.ssh/mizan_web}"
 [ -f "$KEY" ] || { echo "REFUSED: no deploy key at $KEY" >&2; exit 1; }
 GIT_SSH_COMMAND="ssh -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" git push "git@github.com:$SLUG.git" main
