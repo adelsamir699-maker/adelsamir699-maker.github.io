@@ -12235,6 +12235,25 @@ function saveSettings() {
     scanHint("#posScanHint");      /* بتمسّ الرسالة وتقفل لوحة الباركود مع بعض (3156) */
   }
 
+  /* 🧱 بناء 449: الرقم اللي الكاشير شايفه يبقى مُخصّص من السحابة قبل الحفظ. الرقم كان بيتحسب على الجهاز وحده، فأي جهازين بنفس البصمة يديوا نفس الرقم. أوفلاين أو فشل النداء ⇒ الرقم المحلي يفضل زي ما هو. */
+  function refreshPosInvoiceNoFromCloud() {
+    try {
+      const C = window.CLOUD;
+      if (!A.online || !C || typeof C.nextInvoiceNo !== "function") return;
+      Promise.resolve(C.nextInvoiceNo("sale")).then(function (v) {
+        const n = Number(v) || 0;
+        if (!(n > 0)) return;
+        const seq = n % 100000;
+        if (!(seq > 0)) return;
+        const fld = document.getElementById("txtInvoiceNo");
+        if (!fld) return;
+        const no = invNumberFor("sale", seq, todayISO());
+        fld.value = no;
+        try { commitInvoiceSeq("sale", invEncodedOf(no)); } catch (e) { }
+      }).catch(function () { });
+    } catch (e) { }
+  }
+
   function posNewInvoice() {
     posItems = [];
     productSuggestHide("sale");
@@ -12257,6 +12276,7 @@ function saveSettings() {
     posRecalc();
     try { posTouchEntryLabels(); } catch (e) { }
     try { applyPosRepMode(); } catch (e) { }
+    refreshPosInvoiceNoFromCloud();
   }
 
   function posPaymentVisibility() {
