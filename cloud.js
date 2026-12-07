@@ -1232,6 +1232,22 @@
     return o ? q.eq("org_id", o) : q;
   }
 
+  /* 🧱 بناء 437: كل حذف بيوصل السحابة لازم يتسجل — الشركة، الجدول، الصف، الوقت،
+     ومين طلبه (user_delete = المستخدم من الشاشة، diff_blocked = مزامنة حاولت تمسح
+     سطر مش موجود في القائمة المحلية فاتحجب). لو سطر اختفى يومًا، السجل بيقول مين. */
+  function auditDelete(name, localId, source) {
+    try {
+      var c = DATA.client();
+      if (!c || !c.from) return;
+      var o = (DATA.orgId && DATA.orgId()) || cloudOrgId() || null;
+      var row = {
+        org_id: o, table_name: String(name), local_id: Number(localId),
+        source: String(source || ""), at: new Date().toISOString()
+      };
+      try { c.from("delete_audit").insert(row).then(function () { }, function () { }); } catch (e) { }
+    } catch (e) { }
+  }
+
   /* 🧱 بناء 242 — القراءة الكاملة على دفعات (مصدر وحيد: DATA.readComplete).
      العلة المقاسة (D:/_work/temp/read_pending_b5.js): نبضة PostgREST واحدة بترجع **1000 سطر
      بحد أقصى وبلا أي خطأ** — فالقراءة من غير ترقيم كانت بتدي «أول 1000» وكمان:
@@ -1670,6 +1686,7 @@
       return meta.toCloud(r);
     });
     var rem = (removed || []).map(Number).filter(function (n) { return n > 0; });
+    rem.forEach(function (id) { auditDelete(name, id, "user_delete"); });
     /* 🧱 بناء 244: «مطلوب رفع رقم مش موجود في القائمة المحلية» = فشل مش نجاح.
        قبل كده كان بيرجّع true فيتفرّغ الطابور من غير ما يترفع أي صف (نجاح كاذب).
        true بس لما يكون مفيش أي رقم مطلوب أصلًا (مافيش شغل). */
@@ -1797,6 +1814,7 @@
     });
     var rem = (removed || []).map(Number).filter(function (n) { return n > 0; });
     if (!rows.length && !rem.length) return null;
+    rem.forEach(function (id) { auditDelete(name, id, "user_delete"); });
     var out = { name: name, ops: [{ table: name, rows: rows, deletes: rem }], itemTable: null, itemDeletes: [] };
     if (!meta.itemsTable) return out;
     var itemsTable = meta.itemsTable;
@@ -2196,10 +2214,14 @@
       var seen = seenIds(name);
       var localIds = local.map(function (r) { return Number(r.id); });
       var drop = [];
+      /* 🧱 بناء 437: مسار الفرق مابيمسحش خلاص. سطر على السحابة مش موجود في القائمة
+         المحلية = يتسجل «محاولة محجوبة» وبس. الحذف الحقيقي بيمشي من قائمة
+         «المستخدم حذف» اللي بتيجي من الشاشة (removed). */
       have.forEach(function (r) {
         if (!r || r.local_id == null) return;
         if (localIds.indexOf(Number(r.local_id)) !== -1) return;
-        if (seen[r.id]) drop.push(r.local_id);           // (٢) اللي مانشوفوش ما نمسحوش
+        if (!seen[r.id]) return;
+        auditDelete(name, r.local_id, "diff_blocked");
       });
       var rows = local.map(function (r) {
         var row = meta.toCloud(r);
@@ -2292,11 +2314,11 @@
       var keep = {};
       items.forEach(function (r) { keep[r.id] = 1; });
       var drop = [];
+      /* 🧱 بناء 437: نفس القاعدة على أسطر الأصناف — مافيش حذف من مسار الفرق. */
       have.forEach(function (r) {
         if (!r || keep[r.id] || !seen[r.id]) return;
-        // بناء 260: الأب موجود بس أسطره ما وصلتش للجهاز ده = صفر مسح (مش حذف مستخدم)
         if (r[parentField] && emptyUuid[r[parentField]]) return;
-        drop.push(r.id);
+        auditDelete(itemsTable, r.local_id, "diff_blocked");
       });
       if (drop.length && !wipeGuard(itemsTable, items.length, have.length)) drop = [];
       if (drop.length && !capDeletes(itemsTable, drop.length, have.length)) drop = [];
