@@ -2120,6 +2120,7 @@
   }
 
   function pushProductRows(ids, removed, rowsOverride) {
+    if (W.staleEpochSeen) return Promise.resolve(false);
     return pushSubsetRows("products", ids, removed, rowsOverride);
   }
 
@@ -2128,6 +2129,8 @@
   }
 
   function pushRows(name, ids, removed, rowsOverride) {
+    /* 🧱 بناء 431: بعد رفض بصمة التفريغ القديمة مفيش أي محاولة رفع تانية من أي مسار. */
+    if (W.staleEpochSeen) return Promise.resolve(false);
     if (W.batchRows && batchSupported(name) && DATA.isOnline() && DATA.client()) {
       var local = rowsOverride || (META[name] && META[name].local && META[name].local()) || [];
       var rem = (removed || []).map(Number).filter(function (n) { return n > 0; });
