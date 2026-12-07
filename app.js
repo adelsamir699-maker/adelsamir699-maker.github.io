@@ -23795,7 +23795,15 @@ id: nextVoucherId(),
   function initTreasurySubAccounts() {
     if (!treasurySubOn()) return 0;
     var n = 0;
-    try { (treasury || []).forEach(function (t) { if (carryTreasuryToSub(t)) n++; }); } catch (e) { }
+    /* بناء 436: الكاري ما بيعملش قيود تسوية خلاص. قيد التسوية الوحيد لكل خزينة هو
+       TACC:<id> اللي بيكتبه syncTreasuryOpeningEntry من الرصيد الافتتاحي. الكاري
+       القديم كان بيعمل قيد تاني على حساب الأب — وده مصدر القيود المكررة وخصم
+       الأب اللي مش من حركة حقيقية. هنا بنضمن الحسابات الفرعية بس. */
+    try {
+      (treasury || []).forEach(function (t) {
+        try { if (ensureTreasuryAcc(t)) n++; } catch (e) { }
+      });
+    } catch (e) { }
     return n;
   }
   // قائمة خزائن بملصق الرصيد، والنقدية أولًا (المفضل) ثم البنوك فالمحافظ
