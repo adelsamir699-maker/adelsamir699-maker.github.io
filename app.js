@@ -12321,9 +12321,27 @@ function saveSettings() {
       return Promise.resolve(C.nextInvoiceNo("sale")).then(function (v) {
         const n = Number(v) || 0;
         if (!(n > 0)) return null;
-        const seq = n % 100000;
+        let seq = n % 100000;
         if (!(seq > 0)) return null;
-        return invNumberFor("sale", seq, todayISO());
+        /* 🧱 بناء 455 (07/12): عدّاد السيرفر لكل مؤسسة، والأوفلاين بيعدّ على الجهاز لوحده.
+           فجهاز باع أوفلاين النهارده ممكن ياخد من السيرفر رقم هو نفسه مستخدم على الجهاز —
+           وده اللي عمل K8010/K8013. الكود بقى محجوز للتثبيت ده لوحده (454)، فمفيش جهاز
+           تاني هيولّد نفس الرقم: بناخد رقم السيرفر، ولو مستخدم على الجهاز بنطلع لأقرب
+           رقم فاضي فوقه. البيع ما بيترفضش، والرقم اللي بيتطبع هو اللي بيتسجل. */
+        const no0 = invNumberFor("sale", seq, todayISO());
+        let no = no0;
+        let steps = 0;
+        while (invoiceNoTaken("sale", no, 0) && steps < 50) {
+          seq += 1;
+          steps += 1;
+          no = invNumberFor("sale", seq, todayISO());
+        }
+        if (steps > 0) {
+          try {
+            toast("ℹ️ رقم السيرفر (" + no0 + ") كان مستخدم على الجهاز — الفاتورة اتسجلت بـ " + no + " عشان الأرقام ما تتكررش.", "info");
+          } catch (e) { }
+        }
+        return no;
       }).catch(function () { return null; });
     } catch (e) { return Promise.resolve(null); }
   }
