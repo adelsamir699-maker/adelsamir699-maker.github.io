@@ -2151,6 +2151,10 @@
         var reqCount = Object.keys(pending[n].ids).length + Object.keys(pending[n].removed).length;
         empty[n] = reqCount === 0;
         if (reqCount > 0) allEmpty = false;
+        /* 🧱 بناء 446: حذف لسطر مش في القائمة المحلية = مفيش دفعة تتبعت ⇒ السجل كان يفضل
+           «requested» للأبد. النتيجة هنا: اتنفّذ (مفيش حاجة تتبعت للسحابة). */
+        var remIds = Object.keys(pending[n].removed || {}).map(Number);
+        if (remIds.length) auditResolve(n, remIds, "applied", "no-op: not in local list");
       });
       settleBatch(waiters, empty, allEmpty);
       return;
