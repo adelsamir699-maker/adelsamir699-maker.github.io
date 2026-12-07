@@ -1253,9 +1253,38 @@
       var o = (DATA.orgId && DATA.orgId()) || cloudOrgId() || null;
       var row = {
         org_id: o, table_name: String(name), local_id: Number(localId),
-        source: String(source || ""), at: new Date().toISOString()
+        source: String(source || ""), at: new Date().toISOString(),
+        /* 🧱 بناء 444: السجل كان بيسجّل «مين طلب الحذف» بس، فعدد سطوره ما كانش يقول
+           حصل إيه. دلوقتي كل محاولة سطر، وليها نتيجة: requested ثم applied أو rejected. */
+        outcome: "requested"
       };
-      try { c.from("delete_audit").insert(row).then(function () { }, function () { }); } catch (e) { }
+      var k = String(name) + ":" + Number(localId);
+      try {
+        c.from("delete_audit").insert(row).select("id").then(function (res) {
+          try {
+            var id = res && res.data && res.data[0] && res.data[0].id;
+            if (id != null) { (auditPending[k] = auditPending[k] || []).push(id); }
+          } catch (e) { }
+        }, function () { });
+      } catch (e) { }
+    } catch (e) { }
+  }
+  var auditPending = {};
+  /* 🧱 بناء 444: النتيجة بتتكتب بعد ما الدفعة ترجع — applied لو الحذف وصل، rejected
+     مع سبب السيرفر لو اترفض. عشان الجدول يجاوب «اتشال إيه» مش «اتطلب إيه». */
+  function auditResolve(name, ids, outcome, note) {
+    try {
+      var c = DATA.client();
+      if (!c || !c.from) return;
+      (ids || []).forEach(function (id) {
+        var k = String(name) + ":" + Number(id);
+        var rows = auditPending[k] || [];
+        if (!rows.length) return;
+        delete auditPending[k];
+        try {
+          c.from("delete_audit").update({ outcome: String(outcome), note: note ? String(note).slice(0, 200) : null, resolved_at: new Date().toISOString() }).in("id", rows).then(function () { }, function () { });
+        } catch (e) { }
+      });
     } catch (e) { }
   }
 
@@ -2216,6 +2245,12 @@
       W.lastSyncAt = Date.now();
       W.lastSyncTable = "batch";
       batchNoteSuccess();
+      try {
+        Object.keys(pending).forEach(function (n) {
+          var rem = Object.keys(pending[n].removed || {}).map(Number);
+          if (rem.length) auditResolve(n, rem, "applied");
+        });
+      } catch (e) { }
       /* 🧱 بناء 243: «رجعت نجاح» مش تصديق أعمى. الرابعة بترجّع خريطة اللي اتكتب
          فعلًا؛ أي سطر متوقع مش في الخريطة = **تخطّي صامت** (زي id متعارض مع شركة
          تانية، ON CONFLICT DO UPDATE بيتخطاه بـ WHERE) ⇒ بنرمي للمسار المباشر
@@ -2260,6 +2295,12 @@
       if (isStructuralReject(e)) {
         batchNoteFailure(e);
         try { syncFailed("rows_batch", e); } catch (x) { }
+        try {
+          Object.keys(pending).forEach(function (n) {
+            var rem = Object.keys(pending[n].removed || {}).map(Number);
+            if (rem.length) auditResolve(n, rem, "rejected", msg);
+          });
+        } catch (x) { }
         settleBatch(waiters, {}, false);
         return;
       }
