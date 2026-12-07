@@ -10226,6 +10226,18 @@ function saveSettings() {
   }
 
   /* ---- حذف صنف: مسموح فقط إذا كان رصيده صفر في كل المستودعات ---- */
+  /* 🧱 بناء 426: صنف مستخدم في مستند قديم ما ينفعش يتحذف — الحذف بيسيب سطور المستندات
+     مربوطة بصنف مش موجود، ويفقد تاريخه ومرتجعاته وتقارير أرباحه. البديل: إيقافه (خانة «نشط»). */
+  function productDocUse(p) {
+    const id = Number(p && p.id);
+    if (!id) return { sales: 0, purchases: 0, returns: 0, total: 0 };
+    const countIn = (arr) => (Array.isArray(arr) ? arr : []).filter((d) => (d && Array.isArray(d.items)) && d.items.some((it) => Number(it && it.productId) === id)).length;
+    const s = countIn(typeof sales !== "undefined" ? sales : []);
+    const pu = countIn(typeof purchases !== "undefined" ? purchases : []);
+    const r = countIn(typeof saleReturns !== "undefined" ? saleReturns : []) + countIn(typeof purchaseReturns !== "undefined" ? purchaseReturns : []);
+    return { sales: s, purchases: pu, returns: r, total: s + pu + r };
+  }
+
   function deleteProduct(p) {
     if (!p) return;
     /* 🛡 إصلاح D3 (ملاحظة بوابة الاختبار): صنف رصيده كله مسجّل على اسم مخزن قديم
@@ -10254,6 +10266,12 @@ function saveSettings() {
     orphan = Math.round(orphan * 100) / 100;
     if (total !== 0) {
       toast("لا يمكن حذف صنف له رصيد بالمخزن", "warning");
+      return;
+    }
+    const used = productDocUse(p);
+    if (used.total > 0) {
+      toast("الصنف «" + (p.nameAr || p.code) + "» مستخدم في " + used.total + " مستند (" + used.sales + " بيع، " +
+        used.purchases + " شراء، " + used.returns + " مرتجع) — ما ينفعش يتحذف. أوقفه من خانة «نشط» عشان يختفي من البيع والشراء وتاريخه يفضل سليم.", "warning");
       return;
     }
     const orphanNote = orphan > 0
