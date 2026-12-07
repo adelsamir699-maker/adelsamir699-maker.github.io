@@ -625,6 +625,10 @@
         /* 🧱 بناء 439: العلامة لازم تروح للسيرفر كعمود حقيقي، وإلا الـ case-when في
            mizan_sync_batch ما بتعرفش إن ده طلب افتتاحي صريح والعمود ما بيتكتبش أبدًا. */
         if (r && r.__openingSync) out.opening_sync = true;
+        /* 🧱 بناء 443: علم الحذف لازم يوصل السحابة، وإلا خزنة اتشالت من جهاز ترجع تظهر
+           على الأجهزة التانية مع أول رفعة منها. بنبعته بس لما السطر عنده العلم صراحة
+           (true أو false) — الرفع العادي ما بيلمسش العمود خالص. */
+        if (r && typeof r.deleted !== "undefined") out.deleted = r.deleted === true;
         return out;
       },
       fromCloud: function (r) {
@@ -633,9 +637,13 @@
         var lid = (r.local_id != null) ? Number(r.local_id) : localIdFromUuid("treasury", r.id);
         var op = Number(r.opening_balance || 0);
         var curBal = Number(r.balance || 0);
-        return { id: lid, name: r.name, type: r.type || "cash", accountNo: r.account_no || "",
+        var outRow = { id: lid, name: r.name, type: r.type || "cash", accountNo: r.account_no || "",
           openingBalance: op, balance: curBal,
           isActive: r.is_active !== false };
+        /* 🧱 بناء 443: العلم بيتحمّل بس لما يكون true — لو حطيناه false دايمًا، أي رفعة
+           عادية هتترجم «مش محذوف» وتحيي خزنة شالها جهاز تاني. */
+        if (r.deleted === true) outRow.deleted = true;
+        return outRow;
       }
     },
     // 🆕 مهمة 98: الأصول الثابتة — نفس نمط الهوية (detUuid + local_id) من ترحيل ٣٧
