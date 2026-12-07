@@ -36,6 +36,12 @@ for f in "$@"; do
   echo "in commit: $f $(echo "$a" | cut -c1-12)"
 done
 
+# build 446+: the live sync functions must have every insert column in their update set.
+# The token comes from the environment; guard-sync.sh refuses if it is missing rather than
+# letting a publish through unchecked.
+echo "checking the live sync functions (column guard)..."
+./guard-sync.sh
+
 echo "checks passed: app.js $APP_SIZE bytes, build $N, SW_VERSION $SW, $STAMPS cache stamps"
 if [ "${DRY:-0}" = "1" ]; then echo "dry run: nothing pushed"; exit 0; fi
 ORIGIN=$(git config --get remote.origin.url)
