@@ -2684,7 +2684,25 @@
     return sync;
   }
 
+  /* 🧱 بناء 438: قيد التسوية لكل خزينة = TACC:<id> مرة واحدة بس. الكاري القديم كان
+     بيسيب صف تاني بنفس المرجع، وفهرس السحابة (org_id, ref_id) بيرفض الدفعة كلها
+     ⇒ القيود ما توصلش خالص. هنا بنلمّ التكرار: نحتفظ بالأحدث ونسجّل اللي اتشال. */
+  function dedupeSettlementEntries() {
+    try {
+      var seen = {}, drop = [];
+      (journalEntries || []).slice().sort(function (a, b) { return Number(b.id) - Number(a.id); }).forEach(function (j) {
+        var ref = j && String(j.refId || "");
+        if (ref.indexOf("TACC:") !== 0) return;
+        if (seen[ref]) drop.push(j); else seen[ref] = j;
+      });
+      if (!drop.length) return 0;
+      drop.forEach(function (j) { var i = journalEntries.indexOf(j); if (i >= 0) journalEntries.splice(i, 1); });
+      try { addActivity("تنظيف قيود تسوية", "شيل " + drop.length + " قيد تسوية مكرر (نفس مرجع الخزينة) قبل الرفع"); } catch (e) { }
+      return drop.length;
+    } catch (e) { return 0; }
+  }
   function persistJournal() {
+    try { dedupeSettlementEntries(); } catch (e) { }
     // 🧱 بناء 186: نرفّع «أرضية» القيود لأعلى رقم مستخدم فعلًا + نثبّتها على القرص
     journalEntries.forEach((j) => { const n = Number(j && j.id) || 0; if (n > JRN_ID_FLOOR) JRN_ID_FLOOR = n; });
     idFloorsSave();
