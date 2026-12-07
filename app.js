@@ -22572,6 +22572,7 @@ id: nextVoucherId(),
       saveTreasury();
       // الرصيد الجاري = الافتتاحي + الحركة: أي تغيير في الافتتاحي لازم يعيد الحساب فورًا
       if (opChanged) recalculateTreasuryBalances();
+      if (opChanged) { try { syncTreasuryOpeningEntry(t); } catch (e) { } }
       syncTreasuryItemToSett(t);
       addActivity("تعديل خزينة", "تعديل بيانات الخزينة: " + name +
         (opChanged ? " — الرصيد الافتتاحي من " + fmt(oldOp) + " إلى " + fmt(opening) + " ج.م" : ""));
@@ -22602,6 +22603,7 @@ id: nextVoucherId(),
       treasury.push(t);
       saveTreasury();
       syncTreasuryItemToSett(t);
+      try { syncTreasuryOpeningEntry(t); } catch (e) { }
       // 🛡 بناء 266: حفظ الرصيد الافتتاحي على السحابة عند إنشاء خزينة جديدة برصيد
       if (opening > 0 && A.online && window.CLOUD && CLOUD.setTreasuryOpening) {
         try { CLOUD.setTreasuryOpening(t, opening); } catch (e) { }
@@ -23722,6 +23724,73 @@ id: nextVoucherId(),
     });
     if (made.length) { try { persistJournal(); saveAccounts(); } catch (e) { } }
     return made.length ? made[0] : null;
+  }
+  /* بناء 435 — الرصيد الافتتاحي لازم يوصل للدفتر: قيد «تسوية افتتاحية» بمرجع TACC:<id>
+     يتحدّث في مكانه مع كل تعيين/تعديل، ومايتكررش، ويتشال لو الافتتاحي رجع صفر.
+     الطرف الدائن يروح لحساب افتتاحي من حقوق الملكية (3.2) مش لحساب المجموعة النقدية،
+     وإلا الأب يحمل رصيدًا وهميًا والتقرير يطلعه سطرًا «غير مربوط بخزينة». */
+  function openingBookDate() {
+    var ds = [];
+    try { (journalEntries || []).forEach(function (j) { if (j && j.date && String(j.refId || "").indexOf("TACC:") !== 0) ds.push(String(j.date).slice(0, 10)); }); } catch (e) { }
+    try { (sales || []).forEach(function (s) { if (s && s.date) ds.push(String(s.date).slice(0, 10)); }); } catch (e) { }
+    try { (purchases || []).forEach(function (p) { if (p && p.date) ds.push(String(p.date).slice(0, 10)); }); } catch (e) { }
+    try { (vouchers || []).forEach(function (v) { if (v && v.date) ds.push(String(v.date).slice(0, 10)); }); } catch (e) { }
+    ds = ds.filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }).sort();
+    return ds.length ? ds[0] : todayISO();
+  }
+  function openingEquityAcc() {
+    var a = (accounts || []).find(function (x) { return x && String(x.code) === "3.2" && x.isActive !== false; });
+    if (a) return a;
+    a = (accounts || []).find(function (x) { return x && String(x.code) === "3.1" && x.isActive !== false; });
+    if (a) return a;
+    var root = (accounts || []).find(function (x) { return x && String(x.code) === "3" && x.isActive !== false; });
+    var acc = { id: nextAccountId(), code: "3.2", nameAr: "الأرباح المحتجزة", type: "equity", parentId: root ? root.id : 0, openingBalance: 0, isActive: true };
+    accounts.push(acc);
+    try { saveAccounts(); } catch (e) { }
+    return acc;
+  }
+  function syncTreasuryOpeningEntry(t) {
+    if (!t || !treasurySubOn()) return null;
+    var refId = "TACC:" + t.id;
+    var existing = (journalEntries || []).filter(function (j) { return j && String(j.refId || "") === refId; });
+    var opening = round2(Number(t.openingBalance) || 0);
+    if (!opening) {
+      if (existing.length) {
+        existing.forEach(function (j) {
+          var k = journalEntries.indexOf(j);
+          if (k >= 0) journalEntries.splice(k, 1);
+        });
+        try { persistJournal(); saveAccounts(); } catch (e) { }
+      }
+      return null;
+    }
+    var sub = ensureTreasuryAcc(t), parent = treasuryParentAcc(t), eq = openingEquityAcc();
+    if (!sub || !parent || Number(sub.id) === Number(parent.id) || !eq) return null;
+    var lines = opening > 0
+      ? [{ accountId: Number(sub.id), debit: opening, credit: 0 }, { accountId: Number(eq.id), debit: 0, credit: opening }]
+      : [{ accountId: Number(sub.id), debit: 0, credit: -opening }, { accountId: Number(eq.id), debit: -opening, credit: 0 }];
+    var desc = "تسوية افتتاحية — " + (t.name || "خزينة") + " — " + fmt(Math.abs(opening)) + " ج.م";
+    var j = existing[0];
+    if (j) {
+      j.lines = lines;
+      j.desc = desc;
+      j.ref = "تسوية خزينة"; j.refType = "تسوية خزينة"; j.refId = refId;
+      existing.slice(1).forEach(function (d) {
+        var k = journalEntries.indexOf(d);
+        if (k >= 0) journalEntries.splice(k, 1);
+      });
+      try { settleJrnLines(j.lines, 1); } catch (e) { }
+      try { persistJournal(); saveAccounts(); } catch (e) { }
+      return j;
+    }
+    var nj = {
+      id: nextJournalId(), number: jrnNo(), date: openingBookDate(), desc: desc,
+      ref: "تسوية خزينة", refType: "تسوية خزينة", refId: refId, lines: lines
+    };
+    try { settleJrnLines(nj.lines, 1); } catch (e) { }
+    journalEntries.push(nj);
+    try { persistJournal(); saveAccounts(); } catch (e) { }
+    return nj;
   }
   function initTreasurySubAccounts() {
     if (!treasurySubOn()) return 0;
