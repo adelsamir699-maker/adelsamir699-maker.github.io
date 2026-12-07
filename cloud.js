@@ -1794,6 +1794,60 @@
   };
   var rowBatch = { ops: {}, timer: null, busy: false, again: false, waiters: [], hold: 0, atomic: false };
 
+  /* 🧱 بناء 440 — عاصفة إعادة المحاولة.
+     الدفعة الفاشلة كانت تتعاد كل نبضة (10 ثواني) بلا سقف: 35 محاولة في دقيقتين على نفس
+     الخطأ، وكل محاولة طلب على باقة العميل. دلوقتي:
+       · مشكلة مؤقتة (نت/مهلة/5xx) ⇒ تباعد أسّي 10ث ← 30ث ← 2د ← 5د، والعداد يرجع صفر مع أول نجاح.
+       · رفض بنيوي (عمود/قيد/صلاحية/جدول ناقص) ⇒ وقوف فوري وعرض السبب للمستخدم، لأن
+         إعادة المحاولة مش هتصلحه — كانت بتفضل تلف وتدفع. */
+  var BATCH_BACKOFF_STEPS = [10000, 30000, 120000, 300000];
+  var batchFail = { fails: 0, until: 0, structural: false, msg: "", tries: 0 };
+  function batchGate() { return Date.now() < batchFail.until; }
+  function batchNoteSuccess() {
+    batchFail.fails = 0; batchFail.until = 0; batchFail.structural = false; batchFail.msg = ""; batchFail.tries = 0;
+  }
+  function batchBackoffDelay() {
+    var i = batchFail.fails > 0 ? batchFail.fails - 1 : 0;
+    if (i >= BATCH_BACKOFF_STEPS.length) i = BATCH_BACKOFF_STEPS.length - 1;
+    return BATCH_BACKOFF_STEPS[i];
+  }
+  function isStructuralReject(e) {
+    if (!e) return false;
+    var code = String(e.code || "");
+    var msg = String((e.message || e.details || e.hint) || e || "");
+    // دالة الدفعة نفسها ناقصة ⇒ مسار احتياطي شرعي، مش وقوف.
+    if (/PGRST202|42883|could not find the function/i.test(msg) || /PGRST202|42883/.test(code)) return false;
+    if (/^(42P01|42P10|42703|42804|42501|22023|22P02)$/.test(code)) return true;
+    if (/missing FROM-clause|ON CONFLICT specification|undefined_column|undefined_table|column .* does not exist|relation .* does not exist|permission denied/i.test(msg)) return true;
+    return false;
+  }
+  function batchNoteFailure(e) {
+    batchFail.tries++;
+    batchFail.msg = String((e && (e.message || e.details || e.code)) || e || "").slice(0, 200);
+    if (isStructuralReject(e)) {
+      batchFail.structural = true;
+      batchFail.fails = BATCH_BACKOFF_STEPS.length;
+      // بنيوي: مفيش إعادة محاولة تلقائية. السقف ده أمان فقط لو المستخدم صلّح السيرفر.
+      batchFail.until = Date.now() + 1800000;
+      return true;
+    }
+    batchFail.fails = Math.min(batchFail.fails + 1, BATCH_BACKOFF_STEPS.length);
+    batchFail.until = Date.now() + batchBackoffDelay();
+    return false;
+  }
+  function batchState() {
+    return {
+      fails: batchFail.fails, tries: batchFail.tries, structural: batchFail.structural,
+      msg: batchFail.msg, blocked: batchGate(), retryAt: batchFail.until
+    };
+  }
+  /* إعادة محاولة يدوية (بعد تصليح السيرفر): بتفتح النافذة وتصفّر العدّاد — النبضة الجاية
+     (أو الحفظ التالي) بترفع السطور اللي لسه في dirty. */
+  function batchRetryNow() {
+    batchNoteSuccess();
+    return batchState();
+  }
+
   function useBatchRows() {
     W.batchRows = true;
   }
@@ -1884,6 +1938,7 @@
   }
   function scheduleBatch(delay) {
     if (rowBatch.hold > 0) return;
+    if (batchGate()) return;
     if (rowBatch.timer) return;
     rowBatch.timer = setTimeout(function () {
       rowBatch.timer = null;
@@ -1892,6 +1947,9 @@
   }
 
   function queueRowBatch(name, ids, removed, rowsOverride) {
+    /* 🧱 بناء 440: النافذة مقفولة (فشل حديث) ⇒ مفيش طلب جديد خالص. السطور تفضل في dirty
+       ومش بتضيع، وأول ما النافذة تفتح النبضة بترفعها. */
+    if (batchGate()) return Promise.resolve(false);
     if (rowBatch.hold > 0) rowBatch.atomic = true;
     var slot = rowBatch.ops[name];
     if (!slot) slot = rowBatch.ops[name] = { ids: {}, removed: {}, rowsOverride: rowsOverride };
@@ -2097,6 +2155,7 @@
       });
       W.lastSyncAt = Date.now();
       W.lastSyncTable = "batch";
+      batchNoteSuccess();
       /* 🧱 بناء 243: «رجعت نجاح» مش تصديق أعمى. الرابعة بترجّع خريطة اللي اتكتب
          فعلًا؛ أي سطر متوقع مش في الخريطة = **تخطّي صامت** (زي id متعارض مع شركة
          تانية، ON CONFLICT DO UPDATE بيتخطاه بـ WHERE) ⇒ بنرمي للمسار المباشر
@@ -2136,6 +2195,15 @@
          (غير ذرّي) بيفضل بس لـ: دفعة كبيرة، أو دالة الدفعة مش موجودة على السيرفر، أو «تخطّي صامت». */
       var msg = String((e && (e.message || e.details || e.code)) || e || "");
       if (useV2 && /PGRST202|42883|could not find the function/i.test(msg)) W.v2Missing = true;
+      /* 🧱 بناء 440: الرفض البنيوي بيوقف الإعادة فورًا ويعرض السبب — بدل 35 محاولة على
+         نفس الخطأ. مفيش مسار احتياطي هنا: المسار المباشر كمان هيفشل بنفس السبب. */
+      if (isStructuralReject(e)) {
+        batchNoteFailure(e);
+        try { syncFailed("rows_batch", e); } catch (x) { }
+        settleBatch(waiters, {}, false);
+        return;
+      }
+      batchNoteFailure(e);
       var needsDirect = /too large|silent skip|PGRST202|42883|could not find the function|does not exist|404/i.test(msg);
       /* 🧱 بناء 423: رفض دائم ⇒ ما نرجعش الدفعة للطابور (كانت بتلف للأبد). بنفكّها جدول جدول
          مرة واحدة، والجدول اللي يترفض رفض دائم بيتسجّل «مرفوض» وما بيتعادش تلقائيًا. */
@@ -2165,6 +2233,8 @@
   function pushRows(name, ids, removed, rowsOverride) {
     /* 🧱 بناء 431: بعد رفض بصمة التفريغ القديمة مفيش أي محاولة رفع تانية من أي مسار. */
     if (W.staleEpochSeen) return Promise.resolve(false);
+    /* 🧱 بناء 440: نافذة التباعد/التوقيف مقفولة ⇒ مفيش طلب شبكة خالص. */
+    if (batchGate()) return Promise.resolve(false);
     if (W.batchRows && batchSupported(name) && DATA.isOnline() && DATA.client()) {
       var local = rowsOverride || (META[name] && META[name].local && META[name].local()) || [];
       var rem = (removed || []).map(Number).filter(function (n) { return n > 0; });
@@ -2799,6 +2869,9 @@
     nextInvoiceNo: nextInvoiceNo,
     state: W,
     META: META,
+    /* 🧱 بناء 440: حالة الدفعة (عدد المحاولات، السبب، هل الإعادة موقوفة) + إعادة محاولة يدوية. */
+    batchState: batchState,
+    batchRetryNow: batchRetryNow,
     // 🛡 دفعة 317/dup: app.js يوصّل تسجيل التخطي لقناة الحمايات الهادئة.
     setJournalRefAudit: function (fn) { if (typeof fn === "function") W.journalRefAudit = fn; },
     setJournalDupHandler: function (fn) { if (typeof fn === "function") W.onJournalDup = fn; },
