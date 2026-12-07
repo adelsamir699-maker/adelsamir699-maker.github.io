@@ -3672,10 +3672,16 @@
         const date = String(r.date || "").slice(0, 10);
         const party = String((t.name === "purchases" || t.name === "purchase_returns") ? (r.supplierName || "") : (r.customerName || "")) || "—";
         const amt = Number(r.grandTotal);
+        /* 🧱 بناء 447: سبب الفشل يبان جنب «❌ فشل» — رقم فاتورة مستخدم على السحابة. */
+        let why = "";
+        try {
+          const w = (s === "fail" && window.CLOUD && typeof window.CLOUD.pushWhyOf === "function") ? window.CLOUD.pushWhyOf(t.name, r.id) : null;
+          if (w && w.kind === "invoice_dup") why = '<span class="invq-why">رقم الفاتورة مستخدم على السحابة — غيّره وأعد الرفع</span>';
+        } catch (e) { why = ""; }
         sec += '<div class="invq-row' + (s === "fail" ? " fail" : "") + '">' +
           '<span class="invq-no">' + esc(no || "بلا رقم") + '</span>' +
           '<span class="invq-meta">' + esc(date) + " · " + esc(party) + " · " + esc(fmt(isNaN(amt) ? 0 : amt)) + '</span>' +
-          invQChip(s) + '</div>';
+          invQChip(s) + why + '</div>';
       });
       if (sec) {
         html += '<div class="invq-sec">' + t.label + ' (' + rows.filter(function (r) { return r && r.id != null; }).length + ')</div>' + sec;
@@ -26068,6 +26074,20 @@ id: nextVoucherId(),
     try { renderJrnHoldBar(); } catch (e) { }
   }
   try { if (window.CLOUD && typeof window.CLOUD.setJournalDupHandler === "function") window.CLOUD.setJournalDupHandler(onJournalDup319); } catch (e) { }
+
+  /* 🧱 بناء 447: السحابة رفضت فاتورة لأن رقمها مستخدم عندها (uq_sales_invoice_instinct). الفاتورة محفوطة على الجهاز، فممنوع نسكت. */
+  function onInvoiceDup447(info) {
+    if (!info) return;
+    const no = String(info.invoiceNo || "بلا رقم");
+    try {
+      addActivity("فاتورة معلّقة", "الفاتورة " + no + " اتحفطت على الجهاز بس مارفعتش: رقم الفاتورة مستخدم على السحابة لفاتورة تانية.");
+    } catch (e) { }
+    try {
+      toast("الفاتورة " + no + " محفوظة على الجهاز بس مارفعتش — الرقم ده مستخدم على السحابة. راجع «طابور رفع الفواتير» ورقّمها من جديد.", "warning");
+    } catch (e) { }
+    try { renderInvQueue(); } catch (e) { }
+  }
+  try { if (window.CLOUD && typeof window.CLOUD.setInvoiceDupHandler === "function") window.CLOUD.setInvoiceDupHandler(onInvoiceDup447); } catch (e) { }
 
   function settleJrnLines(lines, sign) {
     (lines || []).forEach((l) => {

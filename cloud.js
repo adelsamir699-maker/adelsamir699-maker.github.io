@@ -1464,6 +1464,35 @@
   function pushFailedCount(name) {
     try { return ((W.pushFailed && W.pushFailed[name]) || []).length; } catch (e) { return 0; }
   }
+  /* 🧱 بناء 447: رقم فاتورة مستخدم على السحابة.
+     الفهرس `uq_sales_invoice_instinct` بيرفض الصف بـ23505، والاحتياطي في upsertRowsSmart
+     (onConflict «org_id,local_id») بيفشل بنفس السبب لأن التصادم على عمود تاني خالص —
+     فالفاتورة كانت بتفضل في `W.pushFailed` والكاشير مش شايف غير شريط معلّق صامت.
+     هنا بنعرف السبب بالاسم ونوصّله للتطبيق عشان الرسالة العربية. */
+  function isInvoiceDupError(e) {
+    var code = String((e && e.code) || "");
+    var msg = String((e && e.message) || e || "") + " " + String((e && e.details) || "");
+    if (code !== "23505" && !/duplicate key/i.test(msg)) return false;
+    return /uq_sales_invoice_instinct|invoice_no/i.test(msg);
+  }
+  W.onInvoiceDup = W.onInvoiceDup || function () { };
+  W.pushWhy = W.pushWhy || {};
+  function invoiceDupReport(reportName, row, lid) {
+    var info = {
+      table: String(reportName || ""),
+      localId: Number((row && row.local_id) || 0),
+      parentLocalId: Number(lid) || 0,
+      invoiceNo: String((row && row.invoice_no) || "")
+    };
+    try {
+      var by = W.pushWhy[info.table] || (W.pushWhy[info.table] = {});
+      by[String(info.parentLocalId || info.localId)] = { kind: "invoice_dup", invoiceNo: info.invoiceNo, at: Date.now() };
+    } catch (x) { }
+    try { W.onInvoiceDup(info); } catch (x) { }
+  }
+  function pushWhyOf(name, lid) {
+    try { return (W.pushWhy && W.pushWhy[name] && W.pushWhy[name][String(Number(lid))]) || null; } catch (e) { return null; }
+  }
   function markMissingRows(rows, saved, reportName, mapLid) {
     var got = {};
     (saved || []).forEach(function (r) { if (r && r.local_id != null) got[Number(r.local_id)] = 1; });
@@ -1605,7 +1634,10 @@
       }
       if (rows.length <= 1) {
         var one = rows[0];
-        pushFailedMark(reportName, mapLid && one ? mapLid(one.local_id) : (one ? one.local_id : 0));
+        var oneLid = mapLid && one ? mapLid(one.local_id) : (one ? one.local_id : 0);
+        pushFailedMark(reportName, oneLid);
+        /* 🧱 بناء 447: تصادم رقم فاتورة ⇒ يتسجّل سببه ويوصل للتطبيق (رسالة عربية). */
+        if (one && table === "sales" && isInvoiceDupError(e)) invoiceDupReport(reportName, one, oneLid);
         return [];
       }
       var mid = Math.floor(rows.length / 2);
@@ -2994,6 +3026,9 @@
     // 🛡 دفعة 317/dup: app.js يوصّل تسجيل التخطي لقناة الحمايات الهادئة.
     setJournalRefAudit: function (fn) { if (typeof fn === "function") W.journalRefAudit = fn; },
     setJournalDupHandler: function (fn) { if (typeof fn === "function") W.onJournalDup = fn; },
+    // 🧱 بناء 447: سبب فشل رفع الفاتورة (رقم مستخدم على السحابة) للرسالة ولطابور الرفع.
+    setInvoiceDupHandler: function (fn) { if (typeof fn === "function") W.onInvoiceDup = fn; },
+    pushWhyOf: pushWhyOf,
     needsSeed: function () {
       return Object.keys(W.pendingLocalIds || {}).length > 0;
     },

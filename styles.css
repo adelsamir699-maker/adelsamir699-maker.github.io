@@ -3165,6 +3165,8 @@ tr.jrn-reversed td { color: var(--text-secondary); text-decoration: line-through
 .invq-no { font-weight: bold; white-space: nowrap; }
 .invq-meta { color: var(--text-secondary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .invq-st { font-weight: bold; white-space: nowrap; font-size: 11.5px; }
+/* 🧱 بناء 447: سبب فشل الرفع (رقم فاتورة مستخدم على السحابة) جنب الشريحة. */
+.invq-why { display: block; width: 100%; margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: #b91c1c; }
 .invq-st.ok { color: var(--success); }
 .invq-st.wait { color: var(--warning); }
 .invq-st.fail { color: var(--danger); }
