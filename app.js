@@ -3630,6 +3630,11 @@
   /* 🧱 بناء 451 (قرار المالك 07/12): التوست بيقول الحقيقة وقتها. ممنوع نعلن «تم الحفظ بنجاح»
      لفاتورة لسه على الجهاز. بعد الحفظ بنسأل الحالة الحقيقية (اتأكدت على السحابة؟ فشلت؟ لسه؟)
      ونعلن اللي حصل بالرقم — والكاشير يقفل الدرج وهو عارف فاتورته فين. */
+  /* 🧱 بناء 453: هل الجهاز مسموح له يبيع أوفلاين؟ لازم يكون شايل نطاق أرقام من صاحب الشركة. */
+  function nbOfflineSaleOk453() {
+    try { return !!(nbActive() && nbMyCode()); } catch (e) { return false; }
+  }
+
   function posCloudConfirm451(invId, no) {
     const id = Number(invId) || 0;
     if (!(id > 0)) return;
@@ -13620,8 +13625,17 @@ function saveSettings() {
       const _old450 = invoiceNoTaken("sale", _srv450, 0);
       if (_old450) posNumberConflictReport(_srv450, _old450);
       _no294 = { no: _srv450, seq: 0, takenBefore: 0 };
-    } else if (_no294.takenBefore > 0) {
-      posNoAutoFixedMsg(_no294.no);
+    } else {
+      /* 🧱 بناء 453 (قرار المالك 07/12): بيع أوفلاين من غير نطاق أرقام ممنوع. الجهاز اللي مالوش
+         بلوك بيولّد رقم في نطاق مش بتاعه — وده أصل التصادم. أونلاين دايمًا متاح (السيرفر بيدي
+         الرقم)، وأوفلاين مسموح بس لو الجهاز شايل نطاق من صاحب الشركة. */
+      if (!nbOfflineSaleOk453()) {
+        try {
+          toast("⚠️ مش قادرين نجيب رقم الفاتورة من السحابة دلوقتي، والجهاز ده مالوش نطاق أرقام — الحفظ مقفول عشان الأرقام ما تتصادمش.\nاتصل بالنت وسجّل الفاتورة، أو اطلب من صاحب الشركة يحدد للجهاز نطاق أرقام من «إعدادات مؤسستك ← نطاق أرقام الأجهزة».", "error");
+        } catch (e) { }
+        return;
+      }
+      if (_no294.takenBefore > 0) posNoAutoFixedMsg(_no294.no);
     }
     const invNo = _no294.no;
     // 🧱 بناء 257 (بند #9): الفحص **قبل أي أثر** (مخزون/خزينة/قيد) — رقم مستخدم = رفض برسالة
@@ -21888,8 +21902,12 @@ id: nextVoucherId(),
       const _old450v = invoiceNoTaken("sale", _srv450v, 0);
       if (_old450v) posNumberConflictReport(_srv450v, _old450v);
       _no294v = { no: _srv450v, seq: 0, takenBefore: 0 };
-    } else if (_no294v.takenBefore > 0) {
-      posNoAutoFixedMsg(_no294v.no);
+    } else {
+      if (!nbOfflineSaleOk453()) {
+        try { toast("⚠️ مش قادرين نجيب رقم الفاتورة من السحابة دلوقتي، والجهاز ده مالوش نطاق أرقام — الحفظ مقفول عشان الأرقام ما تتصادمش. اتصل بالنت، أو اطلب من صاحب الشركة يحدد نطاق أرقام للجهاز.", "error"); } catch (e) { }
+        return;
+      }
+      if (_no294v.takenBefore > 0) posNoAutoFixedMsg(_no294v.no);
     }
     const invNo = _no294v.no;
     if (!_srv450v && !invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
