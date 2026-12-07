@@ -1802,9 +1802,53 @@
          إعادة المحاولة مش هتصلحه — كانت بتفضل تلف وتدفع. */
   var BATCH_BACKOFF_STEPS = [10000, 30000, 120000, 300000];
   var batchFail = { fails: 0, until: 0, structural: false, msg: "", tries: 0 };
+  /* 🧱 بناء 441: الحالة الموقوفة لازم تبان على الشاشة بكلام صاحب الشوب، وتفضل معلّقة
+     في الطابور، وتفتح لوحدها مع أي إعادة تشغيل أو تحديث جديد. */
+  var BATCH_BLOCK_KEY = "mizan_batch_block_v1";
+  function batchBlockSave(st) { try { localStorage.setItem(BATCH_BLOCK_KEY, JSON.stringify(st || {})); } catch (e) { } }
+  function batchBlockLoad() { try { return JSON.parse(localStorage.getItem(BATCH_BLOCK_KEY) || "null"); } catch (e) { return null; } }
+  function batchBlockClear() { try { localStorage.removeItem(BATCH_BLOCK_KEY); } catch (e) { } }
+  function batchBanner(show, msg) {
+    try {
+      var id = "mz-batch-banner";
+      var el = document.getElementById(id);
+      if (!show) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
+      if (!el) {
+        el = document.createElement("div");
+        el.id = id;
+        el.dir = "rtl";
+        el.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#7f1d1d;color:#fff;padding:10px 14px;font:14px/1.7 system-ui,Segoe UI,Arial;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 -2px 10px rgba(0,0,0,.25)";
+        var t = document.createElement("div");
+        t.id = id + "-t";
+        t.style.cssText = "flex:1";
+        var b = document.createElement("button");
+        b.textContent = "حاول تاني";
+        b.style.cssText = "background:#fff;color:#7f1d1d;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;white-space:nowrap";
+        b.onclick = function () { try { batchRetryNow(); } catch (e) { } };
+        el.appendChild(t);
+        el.appendChild(b);
+        if (document.body) document.body.appendChild(el);
+      }
+      var tt = document.getElementById(id + "-t");
+      if (tt) tt.textContent = msg;
+    } catch (e) { }
+  }
+  var BATCH_STOP_TEXT = "الرفع للسحابة واقف ومحتاج تحديث. شغلك كله محفوظ على الجهاز ومش ضايع — نزّل التحديث الجديد أو اضغط «حاول تاني».";
+  try {
+    var bb0 = batchBlockLoad();
+    if (bb0 && bb0.structural && String(bb0.build || "") === String(window.MIZAN_BUILD || "")) {
+      /* نفس البناء اللي وقف قبل كده: بنحاول تاني لوحده دلوقتي، والتنبيه بيفضل لحد ما ينجح. */
+      batchBanner(true, BATCH_STOP_TEXT);
+    } else if (bb0) {
+      /* بناء جديد = الحالة القديمة مالهاش لازمة؛ التحديث هو اللي بيصلّحها. */
+      batchBlockClear();
+    }
+  } catch (e) { }
   function batchGate() { return Date.now() < batchFail.until; }
   function batchNoteSuccess() {
     batchFail.fails = 0; batchFail.until = 0; batchFail.structural = false; batchFail.msg = ""; batchFail.tries = 0;
+    try { batchBlockClear(); } catch (e) { }
+    try { batchBanner(false); } catch (e) { }
   }
   function batchBackoffDelay() {
     var i = batchFail.fails > 0 ? batchFail.fails - 1 : 0;
@@ -1829,6 +1873,8 @@
       batchFail.fails = BATCH_BACKOFF_STEPS.length;
       // بنيوي: مفيش إعادة محاولة تلقائية. السقف ده أمان فقط لو المستخدم صلّح السيرفر.
       batchFail.until = Date.now() + 1800000;
+      try { batchBlockSave({ structural: true, msg: batchFail.msg, build: String(window.MIZAN_BUILD || ""), at: Date.now() }); } catch (x) { }
+      try { batchBanner(true, BATCH_STOP_TEXT); } catch (x) { }
       return true;
     }
     batchFail.fails = Math.min(batchFail.fails + 1, BATCH_BACKOFF_STEPS.length);
