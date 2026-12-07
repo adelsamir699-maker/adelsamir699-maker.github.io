@@ -622,6 +622,9 @@
            خالص، والسيرفر بيسيبه زي ما هو (case-when في mizan_sync_batch) — فمافيش جهاز
            قديم يقدر يكتب فوق رصيد افتتاحي متسجّل. */
         if (r && r.__openingSync) out.opening_balance = Math.round((Number(r.openingBalance) || 0) * 100) / 100;
+        /* 🧱 بناء 439: العلامة لازم تروح للسيرفر كعمود حقيقي، وإلا الـ case-when في
+           mizan_sync_batch ما بتعرفش إن ده طلب افتتاحي صريح والعمود ما بيتكتبش أبدًا. */
+        if (r && r.__openingSync) out.opening_sync = true;
         return out;
       },
       fromCloud: function (r) {
