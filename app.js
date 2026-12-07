@@ -4356,6 +4356,7 @@ function saveSettings() {
   };
   let lastSyncWarnAt = 0;
   let lastAuthFixAt = 0;
+  let lastPermWarnAt = 0;
   DATA.onSyncError = function (what, err) {
     try { console.warn("ميزان — المزامنة وقفت عند:", what, err && (err.message || err)); } catch (e) { }
     // إحنا أوفلاين؟ الموضوع طبيعي ومش محتاج تنبيه
@@ -4383,6 +4384,18 @@ function saveSettings() {
           });
         }
       } catch (e) { }
+      return;
+    }
+    /* 🧱 بناء 423: رفض دائم من السيرفر (قيد/صلاحية) ⇒ نقول السبب بالحرف مرة كل 10 دقايق.
+       السطر المرفوض بيتسجّل «مرفوض» وما بيتعادش لوحده، فمفيش فايدة من تكرار الرسالة العامة. */
+    if (err && (String(err.code || "") === "23514" || String(err.code || "") === "42501" ||
+        /لازم يكون نوعه|permission denied for function/i.test(String(err.message || "")))) {
+      const pnow = Date.now();
+      if (pnow - lastPermWarnAt < 600000) return;
+      lastPermWarnAt = pnow;
+      const plabel = SYNC_FRIENDLY_NAMES[what] || "البيانات";
+      toast("⛔ السحابة رفضت حفظ «" + plabel + "»: " + String(err.message || "").trim() +
+        " — التعديل محفوظ على الجهاز بس ومش هيتعاد لوحده. صلّح السطر المذكور واحفظه تاني.", "error");
       return;
     }
     const now = Date.now();
@@ -23094,6 +23107,12 @@ id: nextVoucherId(),
       return;
     }
     const editingAcc = editingAccountId ? accounts.find((x) => x && x.id === editingAccountId) : null;
+    /* 🧱 بناء 423: نفس قيد السيرفر محليًا — الكود الرقمي (بلا نقاط) حساب رئيسي ولازم يكون
+       «مجموعة». قبل كده كان بيتحفظ محليًا والسحابة ترفضه، فالمزامنة تفضل تلف وتفشل للأبد. */
+    if (/^\d+$/.test(code) && type !== "group") {
+      toast("الحساب الرئيسي " + code + " لازم يكون نوعه «مجموعة» — اختار «مجموعة» أو غيّر الكود لكود فرعي فيه نقطة (مثال: " + code + ".1).", "warning");
+      return;
+    }
     if (editingAcc && editingAcc.type === "group" && type !== "group") {
       toast("الحساب الرئيسي «" + editingAcc.nameAr + "» لازم يفضل نوعه «مجموعة» — ما اتغيرش صامتًا.", "warning");
       return;
@@ -23129,6 +23148,8 @@ id: nextVoucherId(),
       /* بند #23: ما بنلمسش openingBalance المخزّن هنا (كان بيصفّره صامتًا) — الافتتاحي بيتنقل بقيد BAL:OPEN مرئي بس. */
       a.isActive = $("#aActive").value === "1";
       saveAccounts();
+      /* بناء 423: الحساب اتصلّح ⇒ نشيل علامة «مرفوض» عشان يتزامن تاني. */
+      try { if (window.MIZAN_SYNC_REJECT) window.MIZAN_SYNC_REJECT.clear("accounts", a.id); } catch (e) { }
       toast("تم حفظ التعديلات بنجاح.", "success");
     } else {
       accounts.push({
