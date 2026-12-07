@@ -12235,22 +12235,37 @@ function saveSettings() {
     scanHint("#posScanHint");      /* بتمسّ الرسالة وتقفل لوحة الباركود مع بعض (3156) */
   }
 
-  /* 🧱 بناء 449: الرقم اللي الكاشير شايفه يبقى مُخصّص من السحابة قبل الحفظ. الرقم كان بيتحسب على الجهاز وحده، فأي جهازين بنفس البصمة يديوا نفس الرقم. أوفلاين أو فشل النداء ⇒ الرقم المحلي يفضل زي ما هو. */
-  function refreshPosInvoiceNoFromCloud() {
+  /* 🧱 بناء 450 (قرار المالك 07/12): الرقم بيتخصّص من السحابة **وقت الحفظ** مش وقت فتح
+     الشاشة. السبب: الكاشير بيفتح شاشة البيع عشرات المرات ويالغي معظمها، وكل فتحة كانت
+     بتحرق رقم ⇒ ترقيم فيه فراغات، والفراغات في ترقيم الفواتير سؤال محاسب وتفتيش. رقم واحد
+     لكل فاتورة تتحفظ فعلًا، وبيتكتب في الخانة قبل الكتابة والطباعة عشان اللي يتطبع هو
+     اللي اتسجل. */
+  let _posSaveBusy450 = false;
+  function posServerInvoiceNo() {
     try {
       const C = window.CLOUD;
-      if (!A.online || !C || typeof C.nextInvoiceNo !== "function") return;
-      Promise.resolve(C.nextInvoiceNo("sale")).then(function (v) {
+      if (!A.online || !C || typeof C.nextInvoiceNo !== "function") return Promise.resolve(null);
+      return Promise.resolve(C.nextInvoiceNo("sale")).then(function (v) {
         const n = Number(v) || 0;
-        if (!(n > 0)) return;
+        if (!(n > 0)) return null;
         const seq = n % 100000;
-        if (!(seq > 0)) return;
-        const fld = document.getElementById("txtInvoiceNo");
-        if (!fld) return;
-        const no = invNumberFor("sale", seq, todayISO());
-        fld.value = no;
-        try { commitInvoiceSeq("sale", invEncodedOf(no)); } catch (e) { }
-      }).catch(function () { });
+        if (!(seq > 0)) return null;
+        return invNumberFor("sale", seq, todayISO());
+      }).catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+  /* 🧱 بناء 450 (قرار المالك 07/12): رقم السيرفر بياخده على طول — حتى لو فاتورة قديمة على
+     الجهاز شايلاه. القديمة هي الشاذة: رقم عمره ما صدر من عدّاد السحابة (اتعمل أوفلاين أو
+     بالمسار القديم). بنسجّل التعارض عليها وبنكمّل البيع — رفض البيع بيعاقب الكاشير على
+     بيانات قديمة، وحرق رقم تاني بيخبّي الشذوذ بدل ما يبلّغ عنه. */
+  function posNumberConflictReport(no, oldRow) {
+    const id = oldRow && oldRow.id != null ? oldRow.id : "";
+    const dt = oldRow ? (oldRow.invoiceDate || oldRow.date || "") : "";
+    try {
+      toast("⚠️ الفاتورة اتسجلت برقم " + no + " من السيرفر.\nفاتورة أقدم على الجهاز (#" + id + (dt ? " — " + dt : "") + ") شايلة نفس الرقم — محتاجة مراجعة.", "warning");
+    } catch (e) { }
+    try {
+      addActivity("⚠️ رقم مكرر", "فاتورة " + no + " اتسجلت برقم السيرفر، وفاتورة أقدم #" + id + (dt ? " (" + dt + ")" : "") + " شايلة نفس الرقم — تحتاج مراجعة");
     } catch (e) { }
   }
 
@@ -12276,7 +12291,6 @@ function saveSettings() {
     posRecalc();
     try { posTouchEntryLabels(); } catch (e) { }
     try { applyPosRepMode(); } catch (e) { }
-    refreshPosInvoiceNoFromCloud();
   }
 
   function posPaymentVisibility() {
@@ -13469,7 +13483,9 @@ function saveSettings() {
     });
   }
 
-  function savePosInvoice() {
+  async function savePosInvoice() {
+    /* 🧱 بناء 450: نداء السحابة جوه الحفظ بقى await — دوسة تانية أثناء النداء ما تبدأش حفظ تاني. */
+    if (_posSaveBusy450) return;
     /* 🚚 بناء 274 (طلب المالك: «شاشة مندوب المبيعات عايزها تكون هي شاشة بيع الموبايل
        العادية بتاعة البرنامج»): نفس الشاشة ونفس طرق السداد المتعددة — بس الحفظ بيتحوّل
        لفاتورة سيارة (عهدة/حمولة/نقدية) على رحلة المندوب المفتوحة، والمخزون بيتخصم من
@@ -13566,12 +13582,27 @@ function saveSettings() {
        على الموبايل رقم قديم يتكرر والرفض يعيد نفسه كل ضغطة.) */
     /* 🧱 بناء 350: الرقم على **اليوم الفعلي** مش على تاريخ الفاتورة (قرار المالك 04/12:
        «التاريخ يتعدّل، ورقم الفاتورة يفضل فيه اليوم الفعلي»). */
-    const _no294 = invNextFreeNumber("sale", todayISO(), "txtInvoiceNo");
+    /* 🧱 بناء 450: الرقم من السحابة **هنا** بالظبط — بعد كل الحُرّاس اللي بترفض البيع،
+       وقبل بناء الفاتورة بسطرين. فاتورة بتترفض فوق السطر ده ما بتحرقش رقم. */
+    let _no294 = invNextFreeNumber("sale", todayISO(), "txtInvoiceNo");
+    let _srv450 = null;
+    _posSaveBusy450 = true;
+    try { _srv450 = await posServerInvoiceNo(); } catch (e) { _srv450 = null; }
+    finally { _posSaveBusy450 = false; }
+    if (_srv450) {
+      const _fld450 = document.getElementById("txtInvoiceNo");
+      if (_fld450) _fld450.value = _srv450;
+      const _old450 = invoiceNoTaken("sale", _srv450, 0);
+      if (_old450) posNumberConflictReport(_srv450, _old450);
+      _no294 = { no: _srv450, seq: 0, takenBefore: 0 };
+    } else if (_no294.takenBefore > 0) {
+      posNoAutoFixedMsg(_no294.no);
+    }
     const invNo = _no294.no;
-    if (_no294.takenBefore > 0) posNoAutoFixedMsg(invNo);
     // 🧱 بناء 257 (بند #9): الفحص **قبل أي أثر** (مخزون/خزينة/قيد) — رقم مستخدم = رفض برسالة
     // 🧾 بناء 293: الرفض يُصلح الخانة تلقائيًا بالرقم المقترح
-    if (!invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
+    // 🧱 بناء 450: رقم السيرفر ما بيترفضش — التعارض بيتسجّل على الفاتورة القديمة والبيع بيكمّل.
+    if (!_srv450 && !invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
     const invoice = {
       // 🟥 بناء 240 (F2): رقم الفاتورة من الأرضية الدائمة `idFloorTake` — ممنوع
       // «أكبر id + 1» لأنه بعد مسح الحالة كان يعيد رقمًا الـuuid بتاعه على السحابة.
@@ -21748,7 +21779,8 @@ id: nextVoucherId(),
     } catch (e) { }
   }
   /* حفظ فاتورة البيع من شاشة المندوب = **فاتورة سيارة** (نفس محاسبة بيع السيارة بالحرف). */
-  function savePosInvoiceAsVan() {
+  async function savePosInvoiceAsVan() {
+    if (_posSaveBusy450) return;
     /* 🧾 بناء 300: شاشة المندوب على الموبايل — الصنف اللي في الخانة ينزل قبل فحص الفاضية،
        وممنوع ترحيل فاتورة فيها سطور وفيها صنف معلّق ساكتة. */
     try {
@@ -21817,10 +21849,23 @@ id: nextVoucherId(),
     if (payment === "آجل" && !ajalPaidGate("sale", t)) return;
     /* 🧾 بناء 294: نفس قرار شاشة البيع بالحرف — الرقم **الفاضي** يتحسب وقت الحفظ
        (مسار المندوب على الموبايل كان بيقرا الخانة القديمة نفسها). */
-    const _no294v = invNextFreeNumber("sale", todayISO(), "txtInvoiceNo");
+    /* 🧱 بناء 450: نفس قرار شاشة البيع — الرقم من السحابة وقت الحفظ، بعد الحُرّاس. */
+    let _no294v = invNextFreeNumber("sale", todayISO(), "txtInvoiceNo");
+    let _srv450v = null;
+    _posSaveBusy450 = true;
+    try { _srv450v = await posServerInvoiceNo(); } catch (e) { _srv450v = null; }
+    finally { _posSaveBusy450 = false; }
+    if (_srv450v) {
+      const _fld450v = document.getElementById("txtInvoiceNo");
+      if (_fld450v) _fld450v.value = _srv450v;
+      const _old450v = invoiceNoTaken("sale", _srv450v, 0);
+      if (_old450v) posNumberConflictReport(_srv450v, _old450v);
+      _no294v = { no: _srv450v, seq: 0, takenBefore: 0 };
+    } else if (_no294v.takenBefore > 0) {
+      posNoAutoFixedMsg(_no294v.no);
+    }
     const invNo = _no294v.no;
-    if (_no294v.takenBefore > 0) posNoAutoFixedMsg(invNo);
-    if (!invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
+    if (!_srv450v && !invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
     const invDate = todayISO();
     ensureJrnStd();
     const repAcc = vanRepAcc(trip.repName);
