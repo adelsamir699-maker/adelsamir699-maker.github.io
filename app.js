@@ -33724,6 +33724,9 @@ const pwEye = document.getElementById("btnShowPass");
         try { ensureChecksAccounts(); } catch (e) { }
         try { reconcileCheckAdvances(); } catch (e) { }
         persistLocalFromCloud();
+        /* 🧱 بناء 482: التحميل نجح فعلاً — نعلّمها عشان أي خطوة تفشل بعد كده
+           ما تقلبش شريط الحالة لـ«مشكلة اتصال» والبرنامج شغال. */
+        A.cloudLoaded = true;
         /* 🧾 بناء 478: بعد ما البيانات نزلت، اتأكد إن الحسابات على الجهاز = الحسابات على السحابة */
         try { accountsCountGuard(); } catch (e) { }
         // 🔑 ختم ملكية الحالة: اللي في المتصفح ده دلوقتي = بيانات هذه الشركة بالذات
@@ -33804,8 +33807,20 @@ const pwEye = document.getElementById("btnShowPass");
       }).catch((e) => {
         // الصلاحيات مؤكدة لكن تحميل البيانات فشل (مشكلة اتصال) → نفتح ببيانات محلية
         A.adopting = false;
-        setDbStatus("🟠 مشكلة اتصال");
-        toast("تعذّر تحميل بيانات السحابة: " + e.message, "error");
+        /* 🧱 بناء 482: لو السحب نفسه نجح وفشلت خطوة بعده، الشريط ما يقولش
+           «مشكلة اتصال» — العميل يفتكر النت فاصل والبرنامج شغال. */
+        try { window.__mzBootErr = String((e && e.message) || e || ""); } catch (e2) { }
+        if (A.cloudLoaded) {
+          setDbStatus("🟢 متصل بالسحابة");
+          try {
+            const pOk = DATA.getProfile();
+            if (pOk) setUserInfo("👤 " + (pOk.full_name || DATA.email()) + " | الصلاحية: " + roleLabel((pOk && pOk.role) ? pOk : ((DATA.accessInfo ? DATA.accessInfo() : null) || pOk)));
+          } catch (e3) { }
+          toast("التحميل تم، لكن خطوة ما كملتش: " + ((e && e.message) || e), "error");
+        } else {
+          setDbStatus("🟠 مشكلة اتصال");
+          toast("تعذّر تحميل بيانات السحابة: " + e.message, "error");
+        }
         initApp();
         /* 🛡 بناء 268: البيانات المحلية/السجل ممكن يكونوا وصلوا ⇒ أعِد تقييم هوية المندوب */
         try { vanRepBootKick(); } catch (e2) { }
