@@ -28,6 +28,39 @@
   const LS_SUP_TXS = "mizan_sup_txs_v1";
   const LS_PURCHASES = "mizan_purchases_v1";
   const LS_ACCOUNTS = "mizan_accounts_v1";
+  /* 🧾 بناء 478 — كاش الحسابات بقى لكل شركة لوحدها.
+     العلة المقاسة (2026-12-09): المفتاح كان واحد لكل الشركات، وأي شركة بتتفتح
+     بتكتب فوق اللي قبلها. ولما الدمج بيحصل والسحابة لسه ما وصلتش، البرنامج كان
+     بيحفظ المصفوفة المحلية الناقصة مكانها ⇒ الجهاز يفضل شايف عدد حسابات أقل من
+     السحابة للأبد (اتقاس: 4 على الجهاز مقابل 50 على السحابة في شركة instinct).
+     الحل: مفتاح بالمفتاح + طابع شركة، والترحيل من المفتاح القديم مرة واحدة بس
+     وبشرط إن الطابع يطابق (أو مفيش شركة = النسخة المكتبية). */
+  const LS_ACCOUNTS_ORG = "mizan_accounts_org_v1";
+  function accountsOrgTag() {
+    try { return (window.DATA && DATA.orgId && DATA.orgId()) || "noorg"; } catch (e) { return "noorg"; }
+  }
+  function accountsKey() { return LS_ACCOUNTS + ":" + accountsOrgTag(); }
+  function accountsCacheGet() {
+    try {
+      const tag = accountsOrgTag();
+      const raw = localStorage.getItem(accountsKey());
+      if (raw != null) return raw;
+      const legacy = localStorage.getItem(LS_ACCOUNTS);
+      const stamp = localStorage.getItem(LS_ACCOUNTS_ORG);
+      if (legacy != null && (stamp == null ? tag === "noorg" : stamp === tag)) {
+        try { localStorage.setItem(accountsKey(), legacy); } catch (e) { }
+        return legacy;
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+  function accountsCacheHas() { try { return accountsCacheGet() != null; } catch (e) { return false; } }
+  function accountsCacheSet(json) {
+    try {
+      localStorage.setItem(accountsKey(), json);
+      localStorage.setItem(LS_ACCOUNTS_ORG, accountsOrgTag());
+    } catch (e) { }
+  }
   const LS_JOURNAL = "mizan_journal_v1";
   const LS_USERS = "mizan_users_v1";
   const LS_VOUCHERS = "mizan_vouchers_v1";
@@ -647,6 +680,8 @@
     A.cleaning = true;
     try {
       LS_ALL_KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch (e) { } });
+      /* 🧾 بناء 478: كاش الحسابات بقى لكل شركة لوحدها ⇒ لازم يتمسح معاهم */
+      try { localStorage.removeItem(accountsKey()); localStorage.removeItem(LS_ACCOUNTS_ORG); } catch (e) { }
       customers = []; txs = []; products = []; activity = []; sales = [];
       treasury = []; suppliers = []; supplierTxs = []; purchases = [];
       accounts = []; journalEntries = []; users = []; vouchers = [];
@@ -1604,7 +1639,7 @@
           take(data.saleReturns, LS_SALE_RETURNS, saleReturns, undefined, (v) => { saleReturns = v; }, saveSaleReturns);
           take(data.purchaseReturns, LS_PURCHASE_RETURNS, purchaseReturns, undefined, (v) => { purchaseReturns = v; }, savePurchaseReturns);
           take(data.products, LS_PRODUCTS, products, seedProducts, (v) => { products = v; }, saveProducts);
-          take(data.accounts, LS_ACCOUNTS, accounts, seedAccounts, (v) => { accounts = v; }, saveAccounts);
+          take(data.accounts, accountsKey(), accounts, seedAccounts, (v) => { accounts = v; }, saveAccounts);
           take(data.vouchers, LS_VOUCHERS, vouchers, seedVouchers, (v) => { vouchers = v; }, saveVouchers);
           take(data.journalEntries, LS_JOURNAL, journalEntries, seedJournal, (v) => { journalEntries = v; }, persistJournal);
           // 🆕 مهمة 98: استرجاع سجل الأصول من الديسك (نفس شرط الفارغ/التجريبي)
@@ -2121,7 +2156,7 @@
       suppliers = JSON.parse(localStorage.getItem(LS_SUPPLIERS)) || (demo ? seedSuppliers : systemOnlyRows(seedSuppliers));
       supplierTxs = JSON.parse(localStorage.getItem(LS_SUP_TXS)) || seedSupplierTxs;
       purchases = JSON.parse(localStorage.getItem(LS_PURCHASES)) || seedPurchases;
-      accounts = JSON.parse(localStorage.getItem(LS_ACCOUNTS)) || seedAccounts;
+      accounts = JSON.parse(accountsCacheGet() || "null") || seedAccounts;
       journalEntries = JSON.parse(localStorage.getItem(LS_JOURNAL)) || seedJournal;
       users = JSON.parse(localStorage.getItem(LS_USERS)) || (demo ? seedUsers : []);
       vouchers = JSON.parse(localStorage.getItem(LS_VOUCHERS)) || seedVouchers;
@@ -2209,7 +2244,7 @@
       if (!localStorage.getItem(LS_SUPPLIERS)) saveSuppliers();
       if (!localStorage.getItem(LS_SUP_TXS)) saveSupplierTxs();
       if (!localStorage.getItem(LS_PURCHASES)) savePurchases();
-      if (!localStorage.getItem(LS_ACCOUNTS)) saveAccounts();
+      if (!accountsCacheHas()) saveAccounts();
       if (!localStorage.getItem(LS_JOURNAL)) persistJournal();
       if (!localStorage.getItem(LS_USERS)) saveUsers();
       if (!localStorage.getItem(LS_VOUCHERS)) saveVouchers();
@@ -2773,7 +2808,7 @@
   }
 
   function saveAccounts() {
-    localStorage.setItem(LS_ACCOUNTS, JSON.stringify(accounts));
+    accountsCacheSet(JSON.stringify(accounts));
     try { mirror(); } catch (e) { }
     accountsTrackChanges();
     const sync = accountsQueuePush();
@@ -2891,7 +2926,7 @@
     suppliers: LS_SUPPLIERS, fixed_assets: LS_FIXED_ASSETS, cashier_shifts: LS_SHIFTS,
     car_trips: LS_CAR_TRIPS, checks: LS_CHECKS
   };
-  function outboxLsKey(name) { return OUTBOX_LS[name] || null; }
+  function outboxLsKey(name) { if (name === "accounts") return accountsKey(); return OUTBOX_LS[name] || null; }
   function outboxListOf(name) {
     switch (name) {
       case "products": return products;
@@ -16066,7 +16101,7 @@ function saveSettings() {
     { name: "customer_txs", ls: LS_TXS, get: function () { return txs; }, set: function (v) { txs = v; }, fix: keepLocalOnly },
     { name: "supplier_txs", ls: LS_SUP_TXS, get: function () { return supplierTxs; }, set: function (v) { supplierTxs = v; }, fix: keepLocalOnly },
     { name: "journal_entries", ls: LS_JOURNAL, get: function () { return journalEntries; }, set: function (v) { journalEntries = v; }, fix: keepJournalLines },
-    { name: "accounts", ls: LS_ACCOUNTS, get: function () { return accounts; }, set: function (v) { accounts = v; } },
+    { name: "accounts", get ls() { return accountsKey(); }, get: function () { return accounts; }, set: function (v) { accounts = v; } },
     { name: "vouchers", ls: LS_VOUCHERS, get: function () { return vouchers; }, set: function (v) { vouchers = v; } },
     { name: "checks", ls: LS_CHECKS, get: function () { return checks; }, set: function (v) { checks = v; } },
     // 🚚 بناء 262: رحلات سيارات المناديب كانت بتترفع للسحابة وما بتنزلش أبدًا بعد الدخول،
@@ -32189,7 +32224,7 @@ id: nextVoucherId(),
       set(LS_TREASURY, o.treasury || seedTreasury);
       set(LS_SUPPLIERS, o.suppliers || []);
       set(LS_SUP_TXS, o.supplierTxs || []);
-      set(LS_ACCOUNTS, o.accounts || seedAccounts);
+      set(accountsKey(), o.accounts || seedAccounts);
       set(LS_JOURNAL, o.journalEntries || []);
       set(LS_USERS, o.users || (demoAllowedHere() ? seedUsers : []));
       set(LS_VOUCHERS, o.vouchers || []);
@@ -33683,6 +33718,8 @@ const pwEye = document.getElementById("btnShowPass");
         try { ensureChecksAccounts(); } catch (e) { }
         try { reconcileCheckAdvances(); } catch (e) { }
         persistLocalFromCloud();
+        /* 🧾 بناء 478: بعد ما البيانات نزلت، اتأكد إن الحسابات على الجهاز = الحسابات على السحابة */
+        try { accountsCountGuard(); } catch (e) { }
         // 🔑 ختم ملكية الحالة: اللي في المتصفح ده دلوقتي = بيانات هذه الشركة بالذات
         try { stampStateOrg(DATA.org && DATA.org() ? DATA.org().id : null); } catch (e) { }
         seedPushFromLocal();
@@ -34229,8 +34266,17 @@ const pwEye = document.getElementById("btnShowPass");
     step("products", S.products, products, function (v) { products = v; });
     step("suppliers", S.suppliers, suppliers, function (v) { suppliers = v; });
     step("treasury", S.treasury, treasury, function (v) { treasury = v; });
-    const am = mergeAccountsCloudLocal(S.accounts, accounts);
-    accounts = am.merged;
+    /* 🧾 بناء 478: مصفوفة سحابية فاضية/مش موجودة = «مش معروف» مش «الحقيقة».
+       قبل كده الدمج كان بياخد المحلي زي ما هو ويحفظه، فنسخة ناقصة على الجهاز
+       كانت بتتثبّت للأبد. دلوقتي بنسيب الحسابات زي ما هي وبنعلّم إنها مش معروفة،
+       والفحص بعد السحب (accountsCountGuard) بيجيب الحقيقة من السحابة. */
+    const cloudAccounts = (S && Array.isArray(S.accounts)) ? S.accounts : null;
+    if (cloudAccounts && cloudAccounts.length) {
+      const am = mergeAccountsCloudLocal(cloudAccounts, accounts);
+      accounts = am.merged;
+    } else {
+      A.accountsCloudUnknown = true;
+    }
     if (am.extras > 0) changed.push("accounts");
     step("sales", S.sales, sales, function (v) { sales = v; });
     step("purchases", S.purchases, purchases, function (v) { purchases = v; });
@@ -34303,6 +34349,33 @@ const pwEye = document.getElementById("btnShowPass");
     return changed;
   }
 
+  /* 🧾 بناء 478 — فحص عدد الحسابات بعد السحب.
+     بيقارن عدّ الحسابات على السحابة (عدّ خفيف بلا قراءة سطور) بعدد اللي على الجهاز.
+     لو الجهاز أقل، بيقرا الجدول كامل ويدمج ويحفظ. ده اللي بيمنع «جهاز شايف 4 حسابات
+     والسحابة فيها 50» من إنه يفضل كده. قراءة بس — مفيش أي كتابة على السحابة. */
+  function accountsCountGuard() {
+    try {
+      if (!DATA || !DATA.isOnline || !DATA.isOnline()) return Promise.resolve(0);
+      if (!DATA.countRows || !DATA.readComplete) return Promise.resolve(0);
+    } catch (e) { return Promise.resolve(0); }
+    return DATA.countRows("accounts").then(function (cloudN) {
+      cloudN = Number(cloudN) || 0;
+      if (!cloudN || accounts.length >= cloudN) return 0;
+      const before = accounts.length;
+      return DATA.readComplete("accounts").then(function (rows) {
+        if (!Array.isArray(rows) || rows.length < cloudN) return 0;
+        const am = mergeAccountsCloudLocal(rows, accounts);
+        if (!am || !Array.isArray(am.merged) || am.merged.length <= before) return 0;
+        accounts = am.merged;
+        try { recomputeAccountBalances(); } catch (e) { }
+        try { accountsCacheSet(JSON.stringify(accounts)); } catch (e) { }
+        try { addActivity("إصلاح قائمة الحسابات", "كان على الجهاز " + before + " حساب والسحابة فيها " + cloudN + " — نُزّلت القائمة كاملة وبقى الجهاز " + accounts.length); } catch (e) { }
+        try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
+        return cloudN - before;
+      });
+    }).catch(function () { return 0; });
+  }
+
   function persistLocalFromCloud() {
     localStorage.setItem(LS_CUSTOMERS, JSON.stringify(customers));
     localStorage.setItem(LS_TXS, JSON.stringify(txs));
@@ -34312,7 +34385,7 @@ const pwEye = document.getElementById("btnShowPass");
     localStorage.setItem(LS_SUPPLIERS, JSON.stringify(suppliers));
     localStorage.setItem(LS_SUP_TXS, JSON.stringify(supplierTxs));
     localStorage.setItem(LS_PURCHASES, JSON.stringify(purchases));
-    localStorage.setItem(LS_ACCOUNTS, JSON.stringify(accounts));
+    accountsCacheSet(JSON.stringify(accounts));
     localStorage.setItem(LS_JOURNAL, JSON.stringify(journalEntries));
     localStorage.setItem(LS_VOUCHERS, JSON.stringify(vouchers));
     localStorage.setItem(LS_SALE_RETURNS, JSON.stringify(saleReturns));
