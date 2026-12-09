@@ -33806,8 +33806,14 @@ const pwEye = document.getElementById("btnShowPass");
       stage("جاري التحميل: سحب بيانات السحابة...");
       return _docsReady.then((_docs) => window.CLOUD.loadAll().then(() => {
         /* 🧱 بناء 488: البيانات بقت في الذاكرة ⇒ دلوقتي بس نمسح حالة الشركة السابقة.
-           `_docs` = عدد مستندات الشركة على السحابة (شرط مسح الطابور في حالة الشركة الجديدة). */
+           `_docs` = عدد مستندات الشركة على السحابة (شرط مسح الطابور في حالة الشركة الجديدة).
+           🧱 بناء 490: السحب بيكتب في MIZAN_STATE مباشرةً (cloud.js: `W[n] = rows`) ⇒
+           المسح بعده كان بيمسح اللي السحب لسه جايبُه (الأصناف رجعت صفر). اللقطة دي
+           بترجّع اللي اتسحب بالحرف، والمسح يفضل شغال على اللي كان قبل السحب. */
+        const _pull = {};
+        try { const S0 = window.MIZAN_STATE || {}; Object.keys(S0).forEach(function (k) { _pull[k] = S0[k]; }); } catch (e) { }
         try { guardOrgSwitch({ docs: _docs }); } catch (e) { }
+        try { const S1 = window.MIZAN_STATE || {}; Object.keys(_pull).forEach(function (k) { S1[k] = _pull[k]; }); } catch (e) { }
         /* 🧱 بناء 469: الشيل بعد السحب وبمعرفة ids الموجود على السحابة — مفيش صف سحابي يتشال محليًا */
         try { purgeDemoForCloudSession(cloudIdMap()); } catch (e) { }
         const changed = adoptCloud();
