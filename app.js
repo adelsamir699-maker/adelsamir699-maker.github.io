@@ -13974,33 +13974,11 @@ function saveSettings() {
     /* 🧱 بناء 459 (طلب المالك 07/12): فحص نطاق الجهاز **قبل** حجز رقم السيرفر.
        محاولة بيع مرفوضة كانت بتحرق رقم من عدّاد السحابة (8004 و 8006 في lictest2). */
     if (nbBlocked()) { try { nbBlockedDialog(); } catch (e) { } return; }
-    _posSaveBusy450 = true;
-    try { _srv450 = await posServerInvoiceNo(); } catch (e) { _srv450 = null; }
-    finally { _posSaveBusy450 = false; }
-    if (_srv450) {
-      const _fld450 = document.getElementById("txtInvoiceNo");
-      if (_fld450) _fld450.value = _srv450;
-      const _old450 = invoiceNoTaken("sale", _srv450, 0);
-      if (_old450) posNumberConflictReport(_srv450, _old450);
-      try { nbClaimNow(false); } catch (e) { }
-      _no294 = { no: _srv450, seq: 0, takenBefore: 0 };
-    } else {
-      /* 🧱 بناء 453 (قرار المالك 07/12): بيع أوفلاين من غير نطاق أرقام ممنوع. الجهاز اللي مالوش
-         بلوك بيولّد رقم في نطاق مش بتاعه — وده أصل التصادم. أونلاين دايمًا متاح (السيرفر بيدي
-         الرقم)، وأوفلاين مسموح بس لو الجهاز شايل نطاق من صاحب الشركة. */
-      if (!nbOfflineSaleOk453()) {
-        try {
-          toast("⚠️ مش قادرين نجيب رقم الفاتورة من السحابة دلوقتي، والجهاز ده مالوش نطاق أرقام — الحفظ مقفول عشان الأرقام ما تتصادمش.\nاتصل بالنت وسجّل الفاتورة، أو اطلب من صاحب الشركة يحدد للجهاز نطاق أرقام من «إعدادات مؤسستك ← نطاق أرقام الأجهزة».", "error");
-        } catch (e) { }
-        return;
-      }
-      if (_no294.takenBefore > 0) posNoAutoFixedMsg(_no294.no);
-    }
-    const invNo = _no294.no;
-    // 🧱 بناء 257 (بند #9): الفحص **قبل أي أثر** (مخزون/خزينة/قيد) — رقم مستخدم = رفض برسالة
-    // 🧾 بناء 293: الرفض يُصلح الخانة تلقائيًا بالرقم المقترح
-    // 🧱 بناء 450: رقم السيرفر ما بيترفضش — التعارض بيتسجّل على الفاتورة القديمة والبيع بيكمّل.
-    if (!_srv450 && !invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
+    /* 🧱 بناء 487 (طلب المالك 09/12): حجز رقم السيرفر اتنقل لآخر نقطة قبل أي أثر —
+       تحت بعد حراس الترحيل بالظبط. */
+    /* 🧱 بناء 487: الرقم المؤقت (محلي، بلا أي عدّاد) بيتحط في الفاتورة الأول عشان
+       حراس الترحيل تشتغل، وبعد الحجز بيتستبدل برقم السيرفر قبل أي أثر. */
+    let invNo = _no294.no;
     const invoice = {
       // 🟥 بناء 240 (F2): رقم الفاتورة من الأرضية الدائمة `idFloorTake` — ممنوع
       // «أكبر id + 1» لأنه بعد مسح الحالة كان يعيد رقمًا الـuuid بتاعه على السحابة.
@@ -14053,6 +14031,9 @@ function saveSettings() {
     const _isMulti = _payLines.some((p) => { const m = posPayMode(p.method); return m.isCheck || m.isAjal || !m.isCash; }) || _payLines.length > 1;
     let posTr = null;
     let paidTreasury = null;
+    /* 🧾 بناء 190/199: سطور السداد واختيار الخزينة وحارس الترحيل — كله **قبل** حجز الرقم.
+       🧱 بناء 487 (طلب المالك 09/12): الرقم بيتحجز بعد كل حراس الترحيل، وقبل أي أثر على
+       المخزون/الخزينة/الأطراف — فمفيش رقم بيتحرق لو الحفظ اتوقف. */
     if (_isMulti) {
       invoice.payments = _payLines.map((p) => {
         const md = posPayMode(p.method);
@@ -14063,6 +14044,53 @@ function saveSettings() {
         };
       });
       if (jrnBlocked("الفاتورة", invoiceJrnPlan("sale", invoice, null))) return;
+    } else {
+      const _isBank = payment === "تحويل بنكي" || payment.includes("بنك");
+      const _isWallet = payment === "محافظ إلكترونية" || payment.includes("محفظ");
+      const _isInsta = payment.includes("إنستا");
+      const _payType = _isBank ? "bank" : _isInsta ? "instapay" : _isWallet ? "wallet" : "cash";
+      const _selId = _isBank ? parseInt($("#cmbPosBank").value, 10) : _isInsta ? parseInt($("#cmbPosInsta").value, 10) : _isWallet ? parseInt($("#cmbPosWallet").value, 10) : 0;
+      posTr = (_selId && treasury.find((x) => x.id === _selId))
+        || treasury.find((x) => x.type === _payType)
+        || treasury.find((x) => x.type === "cash") || treasury[0] || null;
+      // 🧾 بناء 176: وردية الكاشير — البيع النقدي يدخل صندوق الكاشير (الوردية المفتوحة)،
+      // وباقي الوسائل (بنك/محفظة) تدخل حساباتها المرجعية زي ما هي.
+      const _ash176 = activeShift();
+      if (_ash176 && _payType === "cash") {
+        const _box176 = treasury.find((x) => Number(x.id) === Number(_ash176.treasuryId));
+        if (_box176) posTr = _box176;
+      }
+      if (jrnBlocked("الفاتورة", invoiceJrnPlan("sale", { grandTotal: t.grand, taxAmount: t.tax, paymentMethod: payment, paidAmount: t.paid, dueAmount: t.due }, posTr))) return;
+    }
+    /* ══ 🧱 بناء 487: الحجز هنا — بعد كل حراس الترحيل، وقبل أي أثر على المخزون/الخزينة/الأطراف ══ */
+    _posSaveBusy450 = true;
+    try { _srv450 = await posServerInvoiceNo(); } catch (e) { _srv450 = null; }
+    finally { _posSaveBusy450 = false; }
+    if (_srv450) {
+      const _fld450 = document.getElementById("txtInvoiceNo");
+      if (_fld450) _fld450.value = _srv450;
+      const _old450 = invoiceNoTaken("sale", _srv450, 0);
+      if (_old450) posNumberConflictReport(_srv450, _old450);
+      try { nbClaimNow(false); } catch (e) { }
+      invNo = _srv450;
+    } else {
+      /* 🧱 بناء 453 (قرار المالك 07/12): بيع أوفلاين من غير نطاق أرقام ممنوع. الجهاز اللي مالوش
+         بلوك بيولّد رقم في نطاق مش بتاعه — وده أصل التصادم. أونلاين دايمًا متاح (السيرفر بيدي
+         الرقم)، وأوفلاين مسموح بس لو الجهاز شايل نطاق من صاحب الشركة. */
+      if (!nbOfflineSaleOk453()) {
+        try {
+          toast("⚠️ مش قادرين نجيب رقم الفاتورة من السحابة دلوقتي، والجهاز ده مالوش نطاق أرقام — الحفظ مقفول عشان الأرقام ما تتصادمش.\nاتصل بالنت وسجّل الفاتورة، أو اطلب من صاحب الشركة يحدد للجهاز نطاق أرقام من «إعدادات مؤسستك ← نطاق أرقام الأجهزة».", "error");
+        } catch (e) { }
+        return;
+      }
+      if (_no294.takenBefore > 0) posNoAutoFixedMsg(_no294.no);
+      /* 🧱 بناء 257/293/450: الحارس على الرقم المحلي (مسار الأوفلاين بس — رقم السيرفر ما بيترفضش) */
+      if (!invoiceNoGuard("sale", invNo, 0, "txtInvoiceNo")) return;
+    }
+    /* الرقم النهائي بيتحط على الفاتورة قبل أي أثر (خزينة/مخزون/أطراف/قيد) */
+    invoice.invoiceNumber = invNo;
+    invoice.invoiceNo = invNo;
+    if (_isMulti) {
       for (let _i = 0; _i < _payLines.length; _i++) {
         const p = _payLines[_i];
         const md = posPayMode(p.method);
@@ -14082,31 +14110,12 @@ function saveSettings() {
       }
       saveTreasury();
       _payLines.forEach((p) => { const m = posPayMode(p.method); if (!m.isCheck && !m.isAjal) { const _tr = posTreasuryForPay("sale", p); if (_tr) syncTreasuryItemToSett(_tr); } });
-    } else {
-      const _isBank = payment === "تحويل بنكي" || payment.includes("بنك");
-      const _isWallet = payment === "محافظ إلكترونية" || payment.includes("محفظ");
-      const _isInsta = payment.includes("إنستا");
-      const _payType = _isBank ? "bank" : _isInsta ? "instapay" : _isWallet ? "wallet" : "cash";
-      const _selId = _isBank ? parseInt($("#cmbPosBank").value, 10) : _isInsta ? parseInt($("#cmbPosInsta").value, 10) : _isWallet ? parseInt($("#cmbPosWallet").value, 10) : 0;
-      posTr = (_selId && treasury.find((x) => x.id === _selId))
-        || treasury.find((x) => x.type === _payType)
-        || treasury.find((x) => x.type === "cash") || treasury[0] || null;
-      // 🧾 بناء 176: وردية الكاشير — البيع النقدي يدخل صندوق الكاشير (الوردية المفتوحة)،
-      // وباقي الوسائل (بنك/محفظة) تدخل حساباتها المرجعية زي ما هي.
-      const _ash176 = activeShift();
-      if (_ash176 && _payType === "cash") {
-        const _box176 = treasury.find((x) => Number(x.id) === Number(_ash176.treasuryId));
-        if (_box176) posTr = _box176;
-      }
-      if (jrnBlocked("الفاتورة", invoiceJrnPlan("sale", { grandTotal: t.grand, taxAmount: t.tax, paymentMethod: payment, paidAmount: t.paid, dueAmount: t.due }, posTr))) return;
-
-      if (t.paid > 0 && posTr) {
-        posTr.balance = Math.round(((posTr.balance || 0) + t.paid) * 100) / 100;
-        invoice.treasuryId = posTr.id;
-        paidTreasury = posTr;                 // 🆕 بناء 134: الطرف المقابل في القيد هو نفس الحساب اللي القبض دخل فيه
-        saveTreasury();
-        syncTreasuryItemToSett(posTr);
-      }
+    } else if (t.paid > 0 && posTr) {
+      posTr.balance = Math.round(((posTr.balance || 0) + t.paid) * 100) / 100;
+      invoice.treasuryId = posTr.id;
+      paidTreasury = posTr;                 // 🆕 بناء 134: الطرف المقابل في القيد هو نفس الحساب اللي القبض دخل فيه
+      saveTreasury();
+      syncTreasuryItemToSett(posTr);
     }
     if (t.due > 0) {
       cust.currentBalance = Math.round(((Number(cust.currentBalance) || 0) + t.due) * 100) / 100;
