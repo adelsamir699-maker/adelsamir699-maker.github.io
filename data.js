@@ -769,20 +769,29 @@
     e.mizanCode = (err && err.code) || null;
     return e;
   }
-  /* ⏱ بناء 480: مهلة للتحقق من الصلاحية — لو السيرفر ما ردّش، الشاشة تطلع رسالة
-     وترجع لزرار الدخول بدل ما تفضل على «جاري التحقق من الصلاحية...» للأبد. */
-  var ASK_TIMEOUT_MS = 30000;
-  function withAskTimeout(pr, ms) {
-    ms = ms || ASK_TIMEOUT_MS;
+  /* ⏱ بناء 480: التحقق من الصلاحية ما يفضلش «جاري التحقق...» للأبد.
+     - بعد 30 ثانية: رسالة «بياخد وقت أطول» (الطلب لسه شغال، ما بنلغيهوش — ممكن ينجح).
+     - بعد دقيقتين: خطأ واضح وزر دخول تاني.
+     مهلة سخية عشان الاتصال البطيء ما يبقاش فشل. */
+  var ASK_SLOW_MS = 30000;
+  var ASK_TIMEOUT_MS = 120000;
+  function withAskTimeout(pr, slowMs, hardMs) {
+    slowMs = slowMs || ASK_SLOW_MS;
+    hardMs = hardMs || ASK_TIMEOUT_MS;
     return new Promise(function (resolve, reject) {
       var done = false;
-      var t = setTimeout(function () {
+      var tSlow = setTimeout(function () {
+        if (done) return;
+        try { if (typeof window !== "undefined" && typeof window.__mzAskSlow === "function") window.__mzAskSlow(); } catch (e) { }
+      }, slowMs);
+      var tHard = setTimeout(function () {
         if (done) return;
         done = true;
+        clearTimeout(tSlow);
         reject(mizanAskErr(new Error("انتهت مهلة التحقق من الصلاحية"), "timeout"));
-      }, ms);
-      pr.then(function (v) { if (done) return; done = true; clearTimeout(t); resolve(v); },
-              function (e) { if (done) return; done = true; clearTimeout(t); reject(e); });
+      }, hardMs);
+      pr.then(function (v) { if (done) return; done = true; clearTimeout(tSlow); clearTimeout(tHard); resolve(v); },
+              function (e) { if (done) return; done = true; clearTimeout(tSlow); clearTimeout(tHard); reject(e); });
     });
   }
   function mizanAskTransport(err) {

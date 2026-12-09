@@ -34441,9 +34441,18 @@ const pwEye = document.getElementById("btnShowPass");
     const el = stageEl || $("#authMsg");
     if (el) setAuthMsg(el, msg, "err");
   }
+  /* ⏱ بناء 480: تنبيه «بياخد وقت أطول» بعد 30 ثانية — الطلب لسه شغال وما بنلغيهوش */
+  window.__mzAskSlow = function () {
+    try {
+      const scr = $("#loginScreen");
+      if (scr && scr.hidden) return;
+      const m = $("#authMsg");
+      if (m) setAuthMsg(m, "التحقق بياخد وقت أطول من المعتاد… استنى لحظة، ولو ما فتحش دوس «دخول» تاني.", "");
+    } catch (e) { }
+  };
   function handleAskFailure(err, stageEl) {
     if (err && err.mizanAsk === "timeout") {
-      showLoginRetry(stageEl, "السيرفر اتأخر في التحقق من صلاحيتك (عدّى 30 ثانية بدون رد) — اتأكد من الإنترنت ودوس «دخول» تاني للمحاولة من جديد.");
+      showLoginRetry(stageEl, "السيرفر ما ردّش خالص على التحقق من صلاحيتك (عدّت دقيقتين) — اتأكد من الإنترنت ودوس «دخول» تاني للمحاولة من جديد.");
       return;
     }
     if (isTransportAskError(err)) {
