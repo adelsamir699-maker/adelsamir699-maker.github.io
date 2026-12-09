@@ -615,6 +615,15 @@
       products: (v) => { products = v; }, txs: (v) => { txs = v; },
       users: (v) => { users = v; }, activity: (v) => { activity = v; } };
     sanitizeOrgQueues();  // 🛡 بناء 309: نظّف الطابور/سجل «اللي وصل» قبل أي دمج سحابي
+    /* 🧱 بناء 491: المسح بيكتب على المصفوفات المحلية وبيندها لـ MIZAN_STATE (mirror)،
+       وبكده بيمسح نسخة السحابة اللي `adoptCloud` لسه هيقراها منها ⇒ الأصناف (والعملاء
+       والموردين والخزنة والحسابات) ترجع صفر بعد كل دخول. نحتفظ بنسخة السحابة للجداول
+       اللي `adoptCloud` بيقراها ونرجّعها بعد المسح، فالدمج يلاقيها زي ما السحب جابها. */
+    const _S0 = window.MIZAN_STATE || {};
+    const _cloudKeep = {};
+    ["customers", "products", "suppliers", "treasury", "accounts"].forEach((k) => {
+      if (Array.isArray(_S0[k])) _cloudKeep[k] = _S0[k];
+    });
     let removed = 0;
     A.cleaning = true;   // منع أي رفع أثناء التنظيف (pushTable بيرجع أول حاجة)
     try {
@@ -627,6 +636,10 @@
       });
       mirror();
     } finally { A.cleaning = false; }
+    try {
+      const _S1 = window.MIZAN_STATE || {};
+      Object.keys(_cloudKeep).forEach((k) => { _S1[k] = _cloudKeep[k]; });
+    } catch (e) { }
     return removed;
   }
 
