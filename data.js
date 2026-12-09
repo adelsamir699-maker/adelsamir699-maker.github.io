@@ -769,6 +769,22 @@
     e.mizanCode = (err && err.code) || null;
     return e;
   }
+  /* ⏱ بناء 480: مهلة للتحقق من الصلاحية — لو السيرفر ما ردّش، الشاشة تطلع رسالة
+     وترجع لزرار الدخول بدل ما تفضل على «جاري التحقق من الصلاحية...» للأبد. */
+  var ASK_TIMEOUT_MS = 30000;
+  function withAskTimeout(pr, ms) {
+    ms = ms || ASK_TIMEOUT_MS;
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var t = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(mizanAskErr(new Error("انتهت مهلة التحقق من الصلاحية"), "timeout"));
+      }, ms);
+      pr.then(function (v) { if (done) return; done = true; clearTimeout(t); resolve(v); },
+              function (e) { if (done) return; done = true; clearTimeout(t); reject(e); });
+    });
+  }
   function mizanAskTransport(err) {
     var m = String((err && (err.message || err.code)) || err || "");
     return /failed to fetch|fetch failed|network|networkerror|econn|etimedout|enotfound|enf|offline|load fail|fetch is not defined/i.test(m);
@@ -780,17 +796,17 @@
     try {
       var gs = (sb && sb.auth && typeof sb.auth.getSession === "function") ? sb.auth.getSession() : null;
       if (gs && typeof gs.then === "function") {
-        return gs.then(function (g) {
+        return withAskTimeout(gs.then(function (g) {
           if (!g || !g.data || !g.data.session) {
             var e0 = new Error("لا توجد جلسة دخول");
             e0.noSession = true;
             throw mizanAskErr(e0, "denied");
           }
-          return requestAccessCall();
-        });
+          return withAskTimeout(requestAccessCall());
+        }));
       }
     } catch (e) { }
-    return requestAccessCall();
+    return withAskTimeout(requestAccessCall());
   }
   function requestAccessCall() {
     var pr;

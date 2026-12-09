@@ -34426,6 +34426,8 @@ const pwEye = document.getElementById("btnShowPass");
   function isTransportAskError(err) {
     if (!err) return false;
     if (err.mizanAsk === "unreachable") return true;
+    /* ⏱ بناء 480: مهلة التحقق من الصلاحية بتتعامل زي مشكلة اتصال — رسالة وزرار دخول تاني */
+    if (err.mizanAsk === "timeout") return true;
     if (err.mizanAsk === "denied") return false;
     return /failed to fetch|fetch failed|network|networkerror|econn|etimedout|enotfound|offline|load fail/i.test(String(err.message || err));
   }
@@ -34440,6 +34442,10 @@ const pwEye = document.getElementById("btnShowPass");
     if (el) setAuthMsg(el, msg, "err");
   }
   function handleAskFailure(err, stageEl) {
+    if (err && err.mizanAsk === "timeout") {
+      showLoginRetry(stageEl, "السيرفر اتأخر في التحقق من صلاحيتك (عدّى 30 ثانية بدون رد) — اتأكد من الإنترنت ودوس «دخول» تاني للمحاولة من جديد.");
+      return;
+    }
     if (isTransportAskError(err)) {
       showLoginRetry(stageEl, "تعذّر الوصول للسحابة (الإنترنت أو السيرفر مشغول) — اتأكد من الاتصال ودوس دخول تاني.");
       return;
