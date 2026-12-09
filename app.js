@@ -639,13 +639,31 @@
      قديم ويختم الحالة بالمعرف الجديد قبل أي سحب/رفع. الاستعادة الصريحة لشركة
      موجودة ما بتكتبهاش، فبياناتها اللي طلبها المالك ما تتلمسش. */
   const LS_NEW_ORG_CLEAN = "mizan_new_org_clean_v1";
-  function markNewOrgClean(orgId) { try { localStorage.setItem(LS_NEW_ORG_CLEAN, String(orgId || "")); } catch (e) { } }
+  /* 🧱 بناء 488: العلامة بقت بوقت كتابتها، وصلاحيتها ٢٤ ساعة. علامة قديمة على متصفح
+     تاني (أو بعد يوم) ما ينفعش تمسح حالة الشركة — الحارس بيقرأ الوقت ده. */
+  const NEW_ORG_CLEAN_TTL_MS = 24 * 60 * 60 * 1000;
+  function markNewOrgClean(orgId) { try { localStorage.setItem(LS_NEW_ORG_CLEAN, String(orgId || "") + "|" + String(Date.now())); } catch (e) { } }
+  function newOrgCleanRaw() {
+    try {
+      const v = String(localStorage.getItem(LS_NEW_ORG_CLEAN) || "");
+      const i = v.lastIndexOf("|");
+      if (i < 0) return { id: v, at: 0 };            // صيغة قديمة بلا وقت = منتهية
+      return { id: v.slice(0, i), at: Number(v.slice(i + 1)) || 0 };
+    } catch (e) { return { id: "", at: 0 }; }
+  }
   function newOrgCleanPending(org) {
-    try { return !!org && localStorage.getItem(LS_NEW_ORG_CLEAN) === String(org); } catch (e) { return false; }
+    try {
+      if (!org) return false;
+      const r = newOrgCleanRaw();
+      if (!r.id || r.id !== String(org)) return false;
+      if (!r.at || (Date.now() - r.at) > NEW_ORG_CLEAN_TTL_MS) return false;   // انتهت الصلاحية
+      return true;
+    } catch (e) { return false; }
   }
   function clearNewOrgClean(org) {
     try {
-      if (!org || localStorage.getItem(LS_NEW_ORG_CLEAN) === String(org)) localStorage.removeItem(LS_NEW_ORG_CLEAN);
+      const r = newOrgCleanRaw();
+      if (!org || r.id === String(org)) localStorage.removeItem(LS_NEW_ORG_CLEAN);
     } catch (e) { }
   }
 
@@ -2910,6 +2928,25 @@
     const k = outboxKey();
     if (!k) return null;
     try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return null; }
+  }
+  /* 🧱 بناء 488: عدّ سطور الطابور الدائم — «صفر» شرط لازم قبل أي مسح للطابور. */
+  function outboxRowsCount() {
+    const ob = outboxAll();
+    if (ob === null) return 0;
+    let n = 0;
+    try {
+      Object.keys(ob).forEach(function (k) {
+        const v = ob[k];
+        if (!v) return;
+        if (Array.isArray(v.ids)) n += v.ids.length;
+        if (Array.isArray(v.rows)) n += v.rows.length;
+        if (Array.isArray(v.removed)) n += v.removed.length;
+        if (!Array.isArray(v.ids) && !Array.isArray(v.rows) && !Array.isArray(v.removed)) {
+          n += (typeof v === "object") ? Object.keys(v).length : 1;
+        }
+      });
+    } catch (e) { return -1; }
+    return n;
   }
   function outboxDrop() {
     try { stockMovesDrop(); } catch (e) { }
@@ -33503,6 +33540,8 @@ const pwEye = document.getElementById("btnShowPass");
     if (btnMLogout) btnMLogout.addEventListener("click", () => {
       stopPlanWatch();
       DATA.logout().then(() => {
+        /* 🧱 بناء 488: علامة «شركة جديدة» تخص الجلسة اللي كتبتها — تتشال مع الخروج */
+        try { clearNewOrgClean(); } catch (e0) { }
         A.online = false;
         $("#btnLogout").hidden = true;
         $("#btnChangePw").hidden = true;
@@ -33530,6 +33569,8 @@ const pwEye = document.getElementById("btnShowPass");
       btnOrgLogout.addEventListener("click", () => {
         stopPlanWatch();
         DATA.logout().then(() => {
+        /* 🧱 بناء 488: علامة «شركة جديدة» تخص الجلسة اللي كتبتها — تتشال مع الخروج */
+        try { clearNewOrgClean(); } catch (e0) { }
           A.online = false;
           $("#btnLogout").hidden = true;
           $("#btnChangePw").hidden = true;
@@ -33543,6 +33584,8 @@ const pwEye = document.getElementById("btnShowPass");
       stopPlanWatch();
       stopPresence();
       DATA.logout().then(() => {
+        /* 🧱 بناء 488: علامة «شركة جديدة» تخص الجلسة اللي كتبتها — تتشال مع الخروج */
+        try { clearNewOrgClean(); } catch (e0) { }
         A.online = false;
         $("#btnLogout").hidden = true;
         $("#btnChangePw").hidden = true;
@@ -33603,7 +33646,23 @@ const pwEye = document.getElementById("btnShowPass");
   // لما الختم لشركة تانية (أو حالة مجهولة المصدر: جهاز جديد/لقطة ديسك/وضع تجريبي)؛
   // الخروج والدخول لنفس الشركة ما بيرفعوش الختم تاني (`resetSessionState`) ⇒ الحالة
   // بتاعت الشركة بتفضل على الجهاز والسطور اللي ما رفعتش بتعيد طابورها في adoptCloud.
-  function guardOrgSwitch() {
+  /* 🧱 بناء 488: عدّ مستندات الشركة على السحابة (فواتير مبيعات + مشتريات).
+     -1 = مش عارفين (فشل نداء) ⇒ ما نمسحش الطابور. */
+  function cloudDocsCount(org) {
+    try {
+      if (!org || !(window.DATA && DATA.client)) return Promise.resolve(-1);
+      const c = DATA.client();
+      const cnt = function (t) {
+        return c.from(t).select("id", { count: "exact", head: true }).eq("org_id", org).then(function (r) {
+          if (!r || r.error || typeof r.count !== "number") throw new Error("count");
+          return r.count;
+        });
+      };
+      return Promise.all([cnt("sales"), cnt("purchases")]).then(function (a) { return a[0] + a[1]; })
+        .catch(function () { return -1; });
+    } catch (e) { return Promise.resolve(-1); }
+  }
+  function guardOrgSwitch(opts) {
     const org = DATA && DATA.org && DATA.org() ? DATA.org().id : null;
     if (!org) return;
     let src = null;
@@ -33614,7 +33673,13 @@ const pwEye = document.getElementById("btnShowPass");
     // الطابور الدائم وسجل «اللي وصل» وورق الجرد وأرصدة التسوية مفاتيحهم بره
     // `LS_ALL_KEYS`، فـ `wipeLocalTables` لوحدها ما كانتش تكفي.
     if (newOrgCleanPending(org)) {
-      wipeLocalTables({ dropOutbox: true });
+      /* 🧱 بناء 488: علامة «شركة جديدة» لوحدها مش كفاية لمسح الطابور. الشرط بقى:
+         الطابور فاضي **و** الشركة فاضية على السحابة (صفر فواتير مبيعات/مشتريات).
+         أي واحد فيهم مش متأكد ⇒ الجداول تتمسح زي الأول لكن الطابور يفضل حيّ. */
+      const _q = outboxRowsCount();
+      const _docs = (opts && typeof opts.docs === "number") ? opts.docs : -1;
+      const _safeDrop = (_q === 0) && (_docs === 0);
+      wipeLocalTables({ dropOutbox: _safeDrop });
       try { localStorage.removeItem(LS_SYNCED + ":" + org); } catch (e) { }
       try { localStorage.removeItem(LS_STOCK_SHEETS + ":" + org); } catch (e) { }
       try { localStorage.removeItem(SETT_PENDING_PREFIX + org); } catch (e) { }
@@ -33622,7 +33687,8 @@ const pwEye = document.getElementById("btnShowPass");
       try { localStorage.removeItem(LS_SRC_ORG); } catch (e) { }
       stampStateOrg(org);
       clearNewOrgClean(org);
-      toast("شركة جديدة — بدأت بحالة فاضية تمامًا ✅", "ok");
+      toast(_safeDrop ? "شركة جديدة — بدأت بحالة فاضية تمامًا ✅"
+                      : "شركة جديدة — بدأت فاضية، وشغل قديم على الجهاز اتساب زي ما هو (مش اتمسح)", "ok");
     // نمسح لو: الحالة مختومة بشركة تانية، أو بلا ختم أصلًا (بقايا حساب سابق/
     // لقطة قرص/جهاز جديد) — الختم بيتحط بعد كل دخول ناجح من السحابة.
     } else if (owned !== org) {
@@ -33712,9 +33778,9 @@ const pwEye = document.getElementById("btnShowPass");
            ما بيعرفش بصمة الشركة ومابيبعتش هيدر x-mizan-epoch — ولو الشركة معمولها تفريغ من
            المالك السيرفر يرفض كل كتابة بـ STALE_RESET_EPOCH، ومنها إنشاء حسابات الموظفين. */
         try { applyResetEpoch(acc); } catch (e) { }
-        // 🛡 بناء 335: عزل الشركات من أول شاشة بعد الدخول (لوحة «حسابات شركتك») مش بس عند
-        // «دخول البرنامج»: أي حالة محلية من شركة تانية تتمسح + تتفضّى الشاشات قبل أي عرض.
-        try { A.adopting = true; guardOrgSwitch(); } catch (e) { } finally { A.adopting = false; }
+        // 🧱 بناء 488: مسح حالة الشركة السابقة اتنقل لمكانه الصح — بعد ما بيانات الشركة
+        // الجديدة توصل (مسار «دخول البرنامج»). الشاشة دي بتقرأ بيانات الشركة من السحابة
+        // (اسم الشركة والحسابات) ومش محتاجة تمسح حاجة على الجهاز قبلها.
         try { document.querySelectorAll(".view").forEach((v) => { v.hidden = true; }); } catch (e) { }
         showMembersScreen();
       }).catch((err) => { handleAskFailure(err, stageEl); });
@@ -33722,8 +33788,12 @@ const pwEye = document.getElementById("btnShowPass");
     }
     A.online = true;
     A.adopting = true;
-    // 🛡 عزل الشركات: مانبقاش ببيانات أي حساب سابق قبل ما نبدأ التحميل
-    guardOrgSwitch();
+    /* 🧱 بناء 488: عزل الشركات **بعد** نجاح السحب مش قبله. قبل كده المسح كان بيحصل
+       والسحب لسه ما جاش: نت قطع في اللحظة دي = العميل بلا بيانات الشركة الجديدة
+       وبلا اللي كانت على الجهاز. دلوقتي المسح في `.then` بعد `loadAll`. */
+    const _switchOrg = (DATA.org && DATA.org()) ? DATA.org().id : null;
+    const _switchIsNew = _switchOrg ? newOrgCleanPending(_switchOrg) : false;
+    const _docsReady = _switchIsNew ? cloudDocsCount(_switchOrg) : Promise.resolve(-1);
     // 🛡 بناء 119: شركة جديدة = بيور — تشيل أي سطر تجريبي من الذاكرة والكاش قبل
     // ما السحابة تُسحب، فـ adoptCloud ما يلاقيش «سطور محلية زيادة» يرفعها للشركة.
     /* 🧱 بناء 469: التنظيف اتنقل لبعد السحب (proceedOnline) عشان ids السحابة تكون معروفة قبل أي شيل */
@@ -33734,7 +33804,10 @@ const pwEye = document.getElementById("btnShowPass");
       // 🔄 ترقية 29: لو الشركة اتفضّت من عند المالك، نمسح كاش الجهاز قبل السحب (منع إعادة رفع قديم)
       try { applyResetEpoch(acc); } catch (e) { }
       stage("جاري التحميل: سحب بيانات السحابة...");
-      return window.CLOUD.loadAll().then(() => {
+      return _docsReady.then((_docs) => window.CLOUD.loadAll().then(() => {
+        /* 🧱 بناء 488: البيانات بقت في الذاكرة ⇒ دلوقتي بس نمسح حالة الشركة السابقة.
+           `_docs` = عدد مستندات الشركة على السحابة (شرط مسح الطابور في حالة الشركة الجديدة). */
+        try { guardOrgSwitch({ docs: _docs }); } catch (e) { }
         /* 🧱 بناء 469: الشيل بعد السحب وبمعرفة ids الموجود على السحابة — مفيش صف سحابي يتشال محليًا */
         try { purgeDemoForCloudSession(cloudIdMap()); } catch (e) { }
         const changed = adoptCloud();
@@ -33848,14 +33921,20 @@ const pwEye = document.getElementById("btnShowPass");
             if (pOk) setUserInfo("👤 " + (pOk.full_name || DATA.email()) + " | الصلاحية: " + roleLabel((pOk && pOk.role) ? pOk : ((DATA.accessInfo ? DATA.accessInfo() : null) || pOk)));
           } catch (e3) { }
           toast("التحميل تم، لكن خطوة ما كملتش: " + ((e && e.message) || e), "error");
+          initApp();
+          /* 🛡 بناء 268: البيانات المحلية/السجل ممكن يكونوا وصلوا ⇒ أعِد تقييم هوية المندوب */
+          try { vanRepBootKick(); } catch (e2) { }
         } else {
+          /* 🧱 بناء 488: السحب نفسه فشل ⇒ **ما ندخلش البرنامج**. قبل كده كنا بنفتح
+             ببيانات محلية، ومع المسح المؤجَّل (488) البيانات المحلية دي تبقى بتاعة
+             الشركة السابقة ⇒ العميل يشوف شغل شركة تانية تحت اسم شركته. الرسالة
+             بتطمّن إن البيانات على الجهاز وإن المحاولة التانية بتحمّل الشركة. */
           setDbStatus("🟠 مشكلة اتصال");
-          toast("تعذّر تحميل بيانات السحابة: " + e.message, "error");
+          const _m = "مش قادرين نحمّل بيانات الشركة دلوقتي. بياناتك محفوظة على الجهاز وكل حاجة في أمان — اتأكد من الإنترنت واضغط «دخول البرنامج» تاني وهنحمّل الشركة.";
+          try { toast(_m, "error"); } catch (e3) { }
+          try { setAuthMsg($("#authMsg"), _m, "err"); } catch (e3) { }
         }
-        initApp();
-        /* 🛡 بناء 268: البيانات المحلية/السجل ممكن يكونوا وصلوا ⇒ أعِد تقييم هوية المندوب */
-        try { vanRepBootKick(); } catch (e2) { }
-      });
+      }));
     }).catch((err) => {
       // 🛡 إغلاق الفتحة القديمة (fail-open): فشل فحص الصلاحيات = مانفتحش البرنامج
       A.adopting = false;
@@ -37670,6 +37749,8 @@ const pwEye = document.getElementById("btnShowPass");
     $("#btnDenyLogout").addEventListener("click", () => {
       stopPlanWatch();
       DATA.logout().then(() => {
+        /* 🧱 بناء 488: علامة «شركة جديدة» تخص الجلسة اللي كتبتها — تتشال مع الخروج */
+        try { clearNewOrgClean(); } catch (e0) { }
         A.online = false;
         $("#btnLogout").hidden = true;
         $("#btnChangePw").hidden = true;

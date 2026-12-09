@@ -17,7 +17,7 @@
  */
 "use strict";
 
-const SW_VERSION = "487";
+const SW_VERSION = "488";
 const SHELL_CACHE = "mizan-shell-v" + SW_VERSION;
 const VENDOR_CACHE = "mizan-vendor-v" + SW_VERSION;
 const NET_TIMEOUT_MS = 4000;
