@@ -40,6 +40,7 @@
     try { return (window.DATA && DATA.orgId && DATA.orgId()) || "noorg"; } catch (e) { return "noorg"; }
   }
   function accountsKey() { return LS_ACCOUNTS + ":" + accountsOrgTag(); }
+  var accountsCacheProvisional = false;
   function accountsCacheGet() {
     try {
       const tag = accountsOrgTag();
@@ -47,9 +48,14 @@
       if (raw != null) return raw;
       const legacy = localStorage.getItem(LS_ACCOUNTS);
       const stamp = localStorage.getItem(LS_ACCOUNTS_ORG);
-      if (legacy != null && (stamp == null ? tag === "noorg" : stamp === tag)) {
-        try { localStorage.setItem(accountsKey(), legacy); } catch (e) { }
-        return legacy;
+      if (legacy != null) {
+        if (stamp == null ? tag === "noorg" : stamp === tag) {
+          try { localStorage.setItem(accountsKey(), legacy); } catch (e) { }
+          return legacy;
+        }
+        /* كاش قديم من غير بصمة شركة: احتياطي مؤقت بس — لحد ما السحب من السحابة ينجح
+           وبعدها accountsCountGuard بيكتبه مبصوم بالشركة. ما بنبصمهوش هنا عشان ما يبقاش مرجع لشركة غلط. */
+        if (stamp == null) { accountsCacheProvisional = true; return legacy; }
       }
       return null;
     } catch (e) { return null; }
@@ -34360,16 +34366,19 @@ const pwEye = document.getElementById("btnShowPass");
     } catch (e) { return Promise.resolve(0); }
     return DATA.countRows("accounts").then(function (cloudN) {
       cloudN = Number(cloudN) || 0;
-      if (!cloudN || accounts.length >= cloudN) return 0;
+      const provisional = !!accountsCacheProvisional;
+      if (!cloudN || (accounts.length >= cloudN && !provisional)) return 0;
       const before = accounts.length;
       return DATA.readComplete("accounts").then(function (rows) {
         if (!Array.isArray(rows) || rows.length < cloudN) return 0;
         const am = mergeAccountsCloudLocal(rows, accounts);
-        if (!am || !Array.isArray(am.merged) || am.merged.length <= before) return 0;
+        if (!am || !Array.isArray(am.merged)) return 0;
+        if (am.merged.length <= before && !provisional) return 0;
         accounts = am.merged;
+        accountsCacheProvisional = false;
         try { recomputeAccountBalances(); } catch (e) { }
         try { accountsCacheSet(JSON.stringify(accounts)); } catch (e) { }
-        try { addActivity("إصلاح قائمة الحسابات", "كان على الجهاز " + before + " حساب والسحابة فيها " + cloudN + " — نُزّلت القائمة كاملة وبقى الجهاز " + accounts.length); } catch (e) { }
+        try { if (accounts.length !== before) addActivity("إصلاح قائمة الحسابات", "كان على الجهاز " + before + " حساب والسحابة فيها " + cloudN + " — نُزّلت القائمة كاملة وبقى الجهاز " + accounts.length); } catch (e) { }
         try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
         return cloudN - before;
       });
