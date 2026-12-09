@@ -25529,7 +25529,9 @@ id: nextVoucherId(),
       });
       const bAuto = document.createElement("button");
       bAuto.type = "button"; bAuto.className = "btn"; bAuto.textContent = "⚡ تعيين تلقائي";
-      bAuto.addEventListener("click", function () {
+      /* 🧱 build 486: the auto-fill runs from the enable button too, so switching numbering on
+         can never leave a device without a range. */
+      const nbFillFree = function () {
         const used = {};
         lst.querySelectorAll(".nb-code").forEach(function (inp) { const v = Number(inp.value) || 0; if (v) used[v] = 1; });
         const rows = Array.prototype.slice.call(lst.querySelectorAll("tr[data-nb-dev]"));
@@ -25546,10 +25548,14 @@ id: nextVoucherId(),
           inp.value = n; used[n] = 1;
         });
         lst.querySelectorAll(".nb-code").forEach(function (inp) { inp.dispatchEvent(new Event("input")); });
-      });
+      };
+      bAuto.addEventListener("click", nbFillFree);
       const bSave = document.createElement("button");
       bSave.type = "button"; bSave.className = "btn green"; bSave.textContent = on ? "💾 حفظ" : "💾 حفظ وتفعيل";
       bSave.addEventListener("click", function () {
+        /* build 486: enabling numbering fills every device that has no number first (same
+           logic as the auto button), so the owner cannot switch it on half-configured. */
+        if (!on) { try { nbFillFree(); } catch (e) { } }
         const map = {}, names = {}, seen = {};
         let bad = "", missing = 0;
         lst.querySelectorAll("tr[data-nb-dev]").forEach(function (tr) {
