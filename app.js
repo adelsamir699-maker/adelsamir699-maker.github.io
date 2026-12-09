@@ -3925,6 +3925,38 @@
   }
   function nbClaimKey() { return "mizan_nbclaim_v1:" + String(nbOrgId() || ""); }
   function nbClaimCache() { try { return JSON.parse(localStorage.getItem(nbClaimKey()) || "null"); } catch (e) { return null; } }
+  /* 🧱 بناء 492: النسخة المحلية (الديسكتوب) ماعندهاش RPC الحجز — بترجع 42883 «غير متاح في النسخة المحلية».
+     في الحالة دي الحجز بيبقى حاجة السيرفر وقت ما الجهاز متصل، والأوفلاين بيعتمد على كود الجهاز من خريطة
+     صاحب الشركة. العلم ده ما بيتكتبش في الويب: الويب بياخد الرقم من السيرفر ومسار الحجز زي ما هو. */
+  const LS_LOCAL_EDITION = "mizan_local_edition_v1";
+  function nbLocalEdition() {
+    try {
+      if (window.MIZAN_LOCAL_EDITION === true) return true;
+      return localStorage.getItem(LS_LOCAL_EDITION) === "1";
+    } catch (e) { return false; }
+  }
+  function nbMarkLocalEdition(err) {
+    const msg = String((err && (err.message || err.error_description || err.msg)) || err || "");
+    const code = String((err && (err.code || err.status)) || "");
+    if (code === "42883" || /النسخة المحلية|local edition|not available in the local/i.test(msg)) {
+      try { localStorage.setItem(LS_LOCAL_EDITION, "1"); } catch (e) { }
+      return true;
+    }
+    return false;
+  }
+  function nbClaimHeld() {
+    const c = nbClaimCache();
+    return !!(c && c.ok !== true && String(c.error || "") === "held_by_other");
+  }
+  /* الحجز «متحقق» = حجز سيرفر ناجح، أو نسخة محلية بكود جهاز وحجز مش مرفوض من السيرفر.
+     أي رفض held_by_other من السيرفر بيقفل الأوفلاين على الجهاز ده زي الأول. */
+  function nbClaimSatisfied() {
+    try {
+      if (nbClaimOk()) return true;
+      if (nbClaimHeld()) return false;
+      return !!(nbLocalEdition() && nbActive() && nbMyCode() > 0);
+    } catch (e) { return false; }
+  }
   function nbClaimOk() {
     try {
       const c = nbClaimCache();
@@ -3945,17 +3977,18 @@
         const ok = !!(d && d.ok === true);
         const rec = { code: code, ok: ok, at: now, error: (d && d.error) || (r && r.error && r.error.message) || "" };
         try { localStorage.setItem(nbClaimKey(), JSON.stringify(rec)); } catch (e) { }
+        if (!ok) { try { nbMarkLocalEdition((r && r.error) || d); } catch (e) { } }
         if (!ok && rec.error === "held_by_other") {
           try { toast("⚠️ نطاق الأرقام " + code + " شغّال على جهاز تاني دلوقتي — البيع أونلاين شغال عادي، لكن الأوفلاين مقفول على الجهاز ده. اقفل البرنامج على الجهاز التاني، أو اطلب من صاحب الشركة يحدد للجهاز نطاق تاني.", "warning"); } catch (e) { }
         }
         return ok;
-      }).catch(function () { return false; });
+      }).catch(function (err) { try { nbMarkLocalEdition(err); } catch (e) { } return false; });
     } catch (e) { return Promise.resolve(false); }
   }
   /* 🧱 بناء 453/454: هل الجهاز مسموح له يبيع أوفلاين؟ لازم نطاق أرقام من صاحب الشركة **و**
      حجزه على السيرفر مرة (التثبيت ده هو اللي شايل الكود). */
   function nbOfflineSaleOk453() {
-    try { return !!(nbActive() && nbMyCode() && nbClaimOk()); } catch (e) { return false; }
+    try { return !!(nbActive() && nbMyCode() && nbClaimSatisfied()); } catch (e) { return false; }
   }
 
   /* 🧱 بناء 462 (طلب المالك 08/12): تأكيد الحفظ يظهر فورًا — «تم الحفظ — جارٍ الرفع» — والموجة
