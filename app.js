@@ -34303,10 +34303,13 @@ const pwEye = document.getElementById("btnShowPass");
     if (cloudAccounts && cloudAccounts.length) {
       const am = mergeAccountsCloudLocal(cloudAccounts, accounts);
       accounts = am.merged;
+      /* 🧱 بناء 484: السطر ده كان بره البلوك فـ am مش في النطاق ⇒ ReferenceError
+         بيوقف adoptCloud في نصه من بناء 478 (الحسابات بس هي اللي كانت بتتسحب،
+         والباقي ما يتطبّقش، وفحص العدّ ما بيوصلوش). اتظبط جوه البلوك. */
+      if (am.extras > 0) changed.push("accounts");
     } else {
       A.accountsCloudUnknown = true;
     }
-    if (am.extras > 0) changed.push("accounts");
     step("sales", S.sales, sales, function (v) { sales = v; });
     step("purchases", S.purchases, purchases, function (v) { purchases = v; });
     step("sale_returns", S.sale_returns, saleReturns, function (v) { saleReturns = v; });
