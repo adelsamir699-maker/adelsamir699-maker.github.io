@@ -34755,6 +34755,11 @@ const pwEye = document.getElementById("btnShowPass");
       warnAccountOnce("stale:" + droppedIds.join(",").slice(0, 80),
         "تحذير: " + dropped.length + " حساب محلي مش موجود على السحابة اتشال من الكاش عشان ما يرجعش بعد حذفه — راجع الدليل لو متوقع.");
     }
+    /* 🧱 بناء 501: بعد أي دمج أو إسقاط، الكاش ومفتاح الإقلاع لازم ياخدوا نفس الدليل.
+       وإلا الصف المكرر بيرجع من نسخة قديمة عند الإقلاع، والرصيد يتحوّل تاني (مضاعفة). */
+    if (movedTotal || droppedIds.length) {
+      try { accountsCacheSet(JSON.stringify(cloudArr.concat(extras))); } catch (e) { }
+    }
     return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length, transferred: movedTotal, repointed: repointedTotal };
   }
 
