@@ -18526,6 +18526,7 @@ id: nextVoucherId(),
         lb.hidden = !n;
         lb.textContent = "🔗 ربط الحسابات غير المربوطة (" + n + ")";
       }
+      if (typeof treasuryReconOnce === "function") treasuryReconOnce();
     } catch (e) { }
     try { initTreasurySubAccounts(); } catch (e) { }
     const tbody = $("#dgvTreasury tbody");
@@ -28878,6 +28879,65 @@ id: nextVoucherId(),
       cashUnlinkedAccounts(ty).forEach(function (x) { out.push({ type: ty, a: x.a, v: x.v }); });
     });
     return out;
+  }
+  /* 📊 بناء 514: رصيد الصندوق = دليل حسابه. الخانة المخزّنة (balance) للعرض فقط ومش مصدر.
+     وأول فتح بعد التحديث بيعمل تقرير مرة واحدة: كل صندوق الرقم المخزّن بتاعه مختلف عن دليل
+     حسابه، بالرصيد المخزّن ورصيد الحساب والفرق، + سطر في سجل التدقيق. مفيش أي تغيير صامت. */
+  function treasuryLedgerOf(t) {
+    const a = accForTreasuryAcc(t);
+    return a ? bsRound(bsLedgerValue(a)) : 0;
+  }
+  function treasuryReconRows() {
+    const out = [];
+    (treasury || []).forEach(function (t) {
+      if (!t || t.deleted) return;
+      const stored = bsRound(Number(t.balance || 0));
+      const ledger = treasuryLedgerOf(t);
+      const diff = bsRound(ledger - stored);
+      if (diff !== 0) out.push({ t: t, stored: stored, ledger: ledger, diff: diff });
+    });
+    return out;
+  }
+  function openTreasuryReconDialog(rows) {
+    const old = document.getElementById("mzTreasuryRecon"); if (old) old.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "mzTreasuryRecon";
+    wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#fff;color:#111;max-width:820px;width:100%;max-height:86vh;overflow:auto;border-radius:14px;padding:18px";
+    let html = "<h3 style='margin:0 0 8px'>📊 مراجعة أرصدة الخزائن بعد التحديث</h3>" +
+      "<p style='margin:0 0 10px;font-size:13px;line-height:1.7'>من دلوقتي رصيد الصندوق بيتقرأ من دليل حسابه. الصناديق دي رقمها المخزّن مختلف عن الدليل — العرض بقى بالدليل، ومفيش أي قيد أو رصيد اتغيّر.</p>" +
+      "<table style='width:100%;border-collapse:collapse;font-size:13px'><tr style='background:#f3f4f6'><th style='padding:6px;text-align:right'>الصندوق</th><th style='padding:6px'>النوع</th><th style='padding:6px'>المخزّن</th><th style='padding:6px'>الدليل</th><th style='padding:6px'>الفرق</th></tr>";
+    const tname = { cash: "صندوق", bank: "بنك", instapay: "إنستا باي", wallet: "محفظة" };
+    rows.forEach(function (r) {
+      html += "<tr><td style='padding:6px;border-top:1px solid #eee'>" + (r.t.name || "") + "</td><td style='padding:6px;border-top:1px solid #eee;text-align:center'>" + (tname[r.t.type || "cash"] || "") +
+        "</td><td style='padding:6px;border-top:1px solid #eee;text-align:center'>" + r.stored.toFixed(2) + "</td><td style='padding:6px;border-top:1px solid #eee;text-align:center'>" + r.ledger.toFixed(2) +
+        "</td><td style='padding:6px;border-top:1px solid #eee;text-align:center;font-weight:700;color:" + (r.diff < 0 ? "#b91c1c" : "#166534") + "'>" + r.diff.toFixed(2) + "</td></tr>";
+    });
+    html += "</table>";
+    box.innerHTML = html;
+    const close = document.createElement("button");
+    close.textContent = "تم";
+    close.style.cssText = "margin-top:12px;padding:8px 16px;border-radius:8px;border:0;background:#111;color:#fff;cursor:pointer";
+    close.onclick = function () { wrap.remove(); };
+    box.appendChild(close);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+  }
+  function treasuryReconOnce() {
+    try {
+      const org = (typeof DATA !== "undefined" && DATA.orgId) ? String(DATA.orgId() || "noorg") : "noorg";
+      const key = "mizan_treasury_recon_v1:" + org;
+      if (localStorage.getItem(key)) return;
+      const rows = treasuryReconRows();
+      localStorage.setItem(key, JSON.stringify({ at: new Date().toISOString(), n: rows.length }));
+      if (!rows.length) return;
+      const total = rows.reduce(function (m, r) { return m + r.diff; }, 0);
+      addActivity("مراجعة أرصدة الخزائن بعد التحديث",
+        rows.length + " صندوق رقمه المخزّن مختلف عن دليل حسابه، مجموع الفروق " + bsRound(total).toFixed(2) +
+        ". العرض بقى من الدليل، ومفيش أي قيد أو رصيد اتغيّر.");
+      openTreasuryReconDialog(rows);
+    } catch (e) { }
   }
   function openTreasuryLinkDialog() {
     const rows = treasuryUnlinkedAll();
