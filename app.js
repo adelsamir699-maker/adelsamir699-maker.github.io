@@ -28954,16 +28954,16 @@ id: nextVoucherId(),
     const stored = bsRound(Number(t.balance || 0));
     const before = treasuryLedgerOf(t);
     /* المبلغ الحالي لقيد التسوية (لو موجود) + الفرق ⇒ الدليل يقفل على الرصيد المخزّن بالحرف */
-    let curTacc = 0;
+    let curTacc = 0, subAcc = null;
+    try { subAcc = ensureTreasuryAcc(t); } catch (e) { subAcc = null; }
     (journalEntries || []).forEach(function (jj) {
       if (!jj || String(jj.refId || "") !== "TACC:" + t.id) return;
-      curTacc = round2((jj.lines || []).reduce(function (m, l) {
-        const acc = (accounts || []).find(function (x) { return x && Number(x.id) === Number(l.accountId); });
-        const sub = acc && String(acc.code || "").indexOf(String((treasuryParentAcc(t) || {}).code || "\u0000") + ".") === 0;
-        if (!sub) return m;
-        return m + (Number(l.debit || 0) - Number(l.credit || 0));
-      }, 0));
+      (jj.lines || []).forEach(function (l) {
+        if (!subAcc || Number(l.accountId) !== Number(subAcc.id)) return;
+        curTacc += (Number(l.debit || 0) - Number(l.credit || 0));
+      });
     });
+    curTacc = round2(curTacc);
     t.openingBalance = round2(curTacc + amt);
     let j = null;
     try { j = syncTreasuryOpeningEntry(t); } catch (e) { j = null; }
