@@ -23675,6 +23675,105 @@ id: nextVoucherId(),
     }
   }
 
+  /* 🧩 1.0.15 — شاشة الأكواد المكررة (عرض + دمج آمن) */
+  function dupAccGroups() {
+    const map = {};
+    (accounts || []).forEach(function (a) {
+      if (!a || a.id == null) return;
+      const c = String(a.code || "").trim();
+      if (!c) return;
+      if (!map[c]) map[c] = [];
+      map[c].push(a);
+    });
+    return Object.keys(map).filter(function (c) { return map[c].length > 1; })
+      .sort(function (x, y) { return String(x).localeCompare(String(y), "ar", { numeric: true }); })
+      .map(function (c) { return { code: c, rows: map[c] }; });
+  }
+  function dupEntryCount(accId) {
+    let n = 0;
+    (journalEntries || []).forEach(function (j) {
+      const ls = (j && Array.isArray(j.lines)) ? j.lines : [];
+      for (let i = 0; i < ls.length; i++) {
+        if (ls[i] && Number(ls[i].accountId) === Number(accId)) { n++; return; }
+      }
+    });
+    return n;
+  }
+  function dupMergeRow(targetId, sourceId) {
+    if (!isCompanyOwnerAcct()) return { ok: false, msg: "الدمج لصاحب الشركة فقط." };
+    const t = (accounts || []).find(function (x) { return Number(x.id) === Number(targetId); });
+    const s = (accounts || []).find(function (x) { return Number(x.id) === Number(sourceId); });
+    if (!t || !s || Number(t.id) === Number(s.id)) return { ok: false, msg: "الصف مش موجود." };
+    if (String(t.code) !== String(s.code)) return { ok: false, msg: "الكودين مختلفين — مفيش دمج." };
+    if (dupEntryCount(s.id) > 0) return { ok: false, msg: "الصف ده عليه قيود — مش هيتدمج." };
+    try { localStorage.setItem("mizan_accounts_backup_" + Date.now(), JSON.stringify(accounts)); } catch (e) { }
+    try { if (typeof backupData === "function") backupData(); } catch (e) { }
+    t.openingBalance = round2((Number(t.openingBalance) || 0) + (Number(s.openingBalance) || 0));
+    const idx = (accounts || []).findIndex(function (x) { return Number(x.id) === Number(s.id); });
+    if (idx >= 0) accounts.splice(idx, 1);
+    saveAccounts();
+    try { addActivity("accounts", "دمج كود مكرر " + t.code + ": اتحذف الصف الفاضي " + s.id + " واتضاف رصيده الافتتاحي للصف " + t.id); } catch (e) { }
+    if (typeof renderAccounts === "function") renderAccounts();
+    return { ok: true, msg: "تم الدمج." };
+  }
+  function dupCodesShow() {
+    const old = document.getElementById("dupCodesOverlay");
+    if (old) old.remove();
+    const groups = dupAccGroups();
+    const owner = isCompanyOwnerAcct();
+    const ov = document.createElement("div");
+    ov.id = "dupCodesOverlay";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(10,20,40,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+    let html = '<div style="background:#fff;border-radius:14px;max-width:960px;width:100%;max-height:86vh;overflow:auto;padding:18px;direction:rtl;text-align:right;box-shadow:0 18px 50px rgba(0,0,0,.35)">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0;font-size:19px">🔍 فحص الأكواد المكررة</h3><button type="button" class="btn" id="dupCodesClose">إغلاق ✕</button></div>';
+    if (!groups.length) {
+      html += '<p style="margin:14px 0;font-size:15px">مفيش أي كود مكرر في شجرة الحسابات. الشجرة سليمة ✓</p>';
+    } else {
+      html += '<p style="margin:10px 0 4px;font-size:13px;color:#444">الأكواد اللي ليها أكتر من صف: <b>' + groups.length + '</b>. الدمج بياخد الصف الفاضي ويزوّد رصيده الافتتاحي على الصف اللي فيه قيود، بعد نسخة احتياطية، وبيتم بضغطة من صاحب الشركة بس. لو الصفين فيهم قيود الشاشة بتوريهم وتقف.</p>';
+      groups.forEach(function (g, gi) {
+        const withEntries = g.rows.filter(function (r) { return dupEntryCount(r.id) > 0; });
+        const empty = g.rows.filter(function (r) { return dupEntryCount(r.id) === 0; });
+        const blocked = withEntries.length > 1;
+        html += '<div style="border:1px solid #dde3ee;border-radius:10px;padding:10px;margin:10px 0">';
+        html += '<div style="font-weight:700;margin-bottom:6px">كود ' + esc(g.code) + ' — ' + g.rows.length + ' صف' + (blocked ? ' <span style="color:#b3261e">(أكتر من صف عليهم قيود — راجعهم يدويًا)</span>' : '') + '</div>';
+        html += '<table style="width:100%;font-size:13px;border-collapse:collapse"><thead><tr><th style="text-align:right;padding:4px">الصف</th><th style="text-align:right;padding:4px">الاسم</th><th style="text-align:right;padding:4px">النوع</th><th style="text-align:right;padding:4px">رصيد افتتاحي</th><th style="text-align:right;padding:4px">عدد القيود</th><th style="text-align:right;padding:4px">إجراء</th></tr></thead><tbody>';
+        g.rows.forEach(function (r) {
+          const n = dupEntryCount(r.id);
+          html += '<tr><td style="padding:4px">' + esc(String(r.id)) + '</td><td style="padding:4px">' + esc(r.nameAr || "") + '</td><td style="padding:4px">' + esc(accountTypeName(r.type)) + '</td><td style="padding:4px">' + fmt(accountOpening(r)) + '</td><td style="padding:4px">' + n + '</td><td style="padding:4px">';
+          if (owner && n === 0 && withEntries.length === 1) {
+            html += '<button type="button" class="btn green" data-duptarget="' + withEntries[0].id + '" data-dupsource="' + r.id + '">دمج في الصف ' + esc(String(withEntries[0].id)) + '</button>';
+          } else if (owner && n === 0 && withEntries.length === 0 && g.rows.length > 1 && Number(r.id) !== Math.min.apply(null, g.rows.map(function (x) { return Number(x.id); }))) {
+            const keep = Math.min.apply(null, g.rows.map(function (x) { return Number(x.id); }));
+            html += '<button type="button" class="btn green" data-duptarget="' + keep + '" data-dupsource="' + r.id + '">دمج في الصف ' + keep + '</button>';
+          } else {
+            html += '<span style="color:#777">' + (n > 0 ? "عليه قيود" : (owner ? "—" : "صاحب الشركة فقط")) + '</span>';
+          }
+          html += '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+      });
+    }
+    html += '<div id="dupCodesMsg" style="margin-top:8px;font-size:13px;color:#0a6b3d;min-height:18px"></div>';
+    html += '</div>';
+    ov.innerHTML = html;
+    document.body.appendChild(ov);
+    const close = document.getElementById("dupCodesClose");
+    if (close) close.addEventListener("click", function () { ov.remove(); });
+    ov.addEventListener("click", function (e) {
+      if (e.target === ov) ov.remove();
+    });
+    Array.prototype.forEach.call(ov.querySelectorAll("button[data-dupsource]"), function (b) {
+      b.addEventListener("click", function () {
+        const t = b.getAttribute("data-duptarget");
+        const s = b.getAttribute("data-dupsource");
+        if (!window.confirm("دمج الصف " + s + " في الصف " + t + "؟ هيتاخد نسخة احتياطية الأول.")) return;
+        const r = dupMergeRow(t, s);
+        const m = document.getElementById("dupCodesMsg");
+        if (m) m.textContent = r.msg || (r.ok ? "تم الدمج." : "مش ممكن.");
+        if (r.ok) setTimeout(function () { dupCodesShow(); }, 600);
+      });
+    });
+  }
   function renderAccounts() {
     const tbody = $("#dgvAccounts tbody");
     tbody.innerHTML = "";
@@ -33146,6 +33245,8 @@ id: nextVoucherId(),
     /* ---- الحسابات ---- */
     $("#btnAddAccount").addEventListener("click", () => openAccountDialog(null));
     $("#txtAccountSearch").addEventListener("input", renderAccounts);
+    const __dupBtn = $("#btnDupCodes");
+    if (__dupBtn) __dupBtn.addEventListener("click", dupCodesShow);
     $("#btnSaveAccount").addEventListener("click", saveAccount);
     $("#btnCancelAccount").addEventListener("click", () => hideModal("mAccount"));
 
@@ -33427,6 +33528,81 @@ id: nextVoucherId(),
      العلة المقاسة: كلمة مرور غلط طلعت «خطأ في الدخول: Invalid login credentials» في شاشة عربية كاملة.
      الحل: الحالة المعروفة برسالة عربية واضحة، وأي خطأ تاني بسطر عربي عام؛
      والنص الأصلي يروح للكونسول للتشخيص بس. */
+  /* 🧱 بناء 494 (طلب المالك 09/12): «الدخول الميت» — جهاز مفعّل لكن حساب الجهاز مش مبذور،
+     فكل كلمة سر بتترفض برسالة «اسم المستخدم أو كلمة المرور غير صحيحة» وهي مش غلط.
+     الحل: النسخة المكتبية بس تعرض «تفعيل من جديد» بنفس نداء البوابة (mzNative.licenceActivate)،
+     وبعد النجاح تزرع الحساب على الجهاز (supabase.__seedDeviceUser) وتعيد الدخول بنفس البيانات.
+     على الويب mzNative مش موجود ⇒ الدالة بترجع false ومافيش أي تغيير في السلوك. */
+  function mzDeadLoginOffer(username, pass, msgEl) {
+    try {
+      if (!window.mzNative || typeof window.mzNative.licenceActivate !== "function") return false;
+      if (window.__mzReActBusy) return true;
+      var host = document.getElementById("mzReActBox");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "mzReActBox";
+        host.style.cssText = "margin-top:10px;text-align:center";
+        var b = document.createElement("button");
+        b.type = "button";
+        b.id = "mzReActBtn";
+        b.textContent = "تفعيل من جديد بحساب الشركة";
+        b.style.cssText = "background:#1f3b30;color:#e8f1ec;border:1px solid #2f5b48;border-radius:10px;padding:9px 16px;font:inherit;cursor:pointer";
+        b.addEventListener("click", function () {
+          if (window.__mzReActBusy) return;
+          window.__mzReActBusy = true;
+          var old = b.textContent;
+          b.disabled = true;
+          b.textContent = "جارٍ التحقق من الحساب…";
+          setAuthMsg(msgEl, "جارٍ التحقق من حساب الشركة على ميزان…", "");
+          var done = false;
+          var timer = setTimeout(function () {
+            if (done) return; done = true;
+            window.__mzReActBusy = false; b.disabled = false; b.textContent = old;
+            setAuthMsg(msgEl, "السيرفر اتأخر في الرد. جرّب تاني.", "err");
+          }, 45000);
+          Promise.resolve(window.mzNative.licenceActivate({ username: username, password: pass })).then(function (r) {
+            if (done) return; done = true; clearTimeout(timer);
+            if (!r || !r.ok) {
+              window.__mzReActBusy = false; b.disabled = false; b.textContent = old;
+              var why = String((r && r.reason) || "");
+              if (/credential/i.test(why)) setAuthMsg(msgEl, "اسم المستخدم أو كلمة المرور غير صحيحة.", "err");
+              else if (/offline|network|net_failed/i.test(why)) setAuthMsg(msgEl, "تعذّر الاتصال بالسحابة — راجع الإنترنت وجرّب تاني.", "err");
+              else setAuthMsg(msgEl, "ما قدرناش نفعّل الحساب دلوقتي — جرّب تاني بعد لحظات.", "err");
+              return;
+            }
+            var seed = (r.identity && typeof supabase !== "undefined" && supabase && supabase.__seedDeviceUser)
+              ? Promise.resolve(supabase.__seedDeviceUser({ username: username, password: pass, role: r.identity.role, full_name: r.identity.full_name, org_id: r.identity.org_id, org_name: (r.payload && r.payload.company) || "" }))
+              : Promise.resolve(null);
+            seed.then(function (res) {
+              window.__mzReActBusy = false;
+              try { if (res && res.ok === false) { setAuthMsg(msgEl, "اتفعّل الترخيص لكن حساب الجهاز ما اتبذرش — كلّم ميزان.", "err"); return; } } catch (e) { }
+              setAuthMsg(msgEl, "تم التفعيل ✓ — جارٍ الدخول…", "ok");
+              var f = document.getElementById("authForm");
+              if (f) { try { f.dispatchEvent(new Event("submit", { cancelable: true })); } catch (e) { } }
+            }, function () {
+              window.__mzReActBusy = false;
+              setAuthMsg(msgEl, "اتفعّل الترخيص لكن حساب الجهاز ما اتبذرش — كلّم ميزان.", "err");
+            });
+          }, function () {
+            if (done) return; done = true; clearTimeout(timer);
+            window.__mzReActBusy = false; b.disabled = false; b.textContent = old;
+            setAuthMsg(msgEl, "تعذّر الوصول للسيرفر. اتأكد من الإنترنت وجرّب تاني.", "err");
+          });
+        });
+        host.appendChild(b);
+        var note = document.createElement("div");
+        note.style.cssText = "font-size:12px;color:#9fb3a8;margin-top:6px";
+        note.textContent = "لو دي بيانات حساب شركتك الصح، التفعيل ده بيربط الجهاز بالحساب تاني.";
+        host.appendChild(note);
+        var form = document.getElementById("authForm");
+        if (form && form.parentNode) form.parentNode.insertBefore(host, form.nextSibling);
+        else document.body.appendChild(host);
+      }
+      host.hidden = false;
+      return true;
+    } catch (e) { return false; }
+  }
+
   function authFailText(err) {
     const raw = String((err && (err.message || err.details || err)) || "");
     try { if (raw) console.warn("[login]", raw); } catch (e) { }
@@ -33558,6 +33734,8 @@ const pwEye = document.getElementById("btnShowPass");
           setAuthMsg(m, "هذا الحساب مفتوح على جهاز اخر الان — اقفل البرنامج على الجهاز التاني أو استنى دقيقتين وحاول تاني.", "err");
           return;
         }
+        /* 🧱 بناء 494: على المكتبي بنعرض «تفعيل من جديد» بدل ما نقول كلمة السر غلط وهي صح. */
+        if (!(err && err.busy) && mzDeadLoginOffer(username, pass, m)) return;
         setAuthMsg(m, authFailText(err), "err");
       });
     });
