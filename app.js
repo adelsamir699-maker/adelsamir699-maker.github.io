@@ -61,11 +61,40 @@
     } catch (e) { return null; }
   }
   function accountsCacheHas() { try { return accountsCacheGet() != null; } catch (e) { return false; } }
+  var _bootKeyMirrorBackedUp = false;
+  /* 🧩 1.0.16 — المكتبي بيقرأ الشجرة وقت البوت من مفتاح "noorg"، والحفظ بعد الدخول بيكتب مفتاح
+     الشركة، فالتعديلات كانت بتضيع بعد إعادة التشغيل. الاتجاه واحد: شجرة الشركة تتنسخ في مفتاح
+     البوت مع كل حفظ، نسخ كامل بدون دمج أو حذف، وباك أب مرة واحدة في الجلسة قبل أول كتابة. */
+  function accountsMirrorBootKey(json) {
+    try {
+      if (!window.mzNative) return;
+      const orgTag = accountsOrgTag();
+      if (!orgTag || orgTag === "noorg") return;
+      const bootKey = LS_ACCOUNTS + ":noorg";
+      const cur = localStorage.getItem(bootKey);
+      if (cur === json) return;
+      if (!_bootKeyMirrorBackedUp) {
+        _bootKeyMirrorBackedUp = true;
+        try {
+          localStorage.setItem("mizan_accounts_backup_boot_" + Date.now(),
+            JSON.stringify({ at: new Date().toISOString(), key: bootKey, rows: (JSON.parse(cur || "[]") || []).length, data: cur }));
+        } catch (e) { }
+      }
+      let before = 0, after = 0;
+      try { const b = JSON.parse(cur || "[]"); before = Array.isArray(b) ? b.length : 0; } catch (e) { before = 0; }
+      try { const a = JSON.parse(json || "[]"); after = Array.isArray(a) ? a.length : 0; } catch (e) { after = 0; }
+      localStorage.setItem(bootKey, json);
+      if (before !== after) {
+        try { addActivity("accounts", "نسخة مفتاح البوت: كان " + before + " صف وبقى " + after + " صف (نسخ كامل، مفيش حذف)."); } catch (e) { }
+      }
+    } catch (e) { }
+  }
   function accountsCacheSet(json) {
     try {
       localStorage.setItem(accountsKey(), json);
       localStorage.setItem(LS_ACCOUNTS_ORG, accountsOrgTag());
     } catch (e) { }
+    try { accountsMirrorBootKey(json); } catch (e) { }
   }
   const LS_JOURNAL = "mizan_journal_v1";
   const LS_USERS = "mizan_users_v1";
@@ -23714,7 +23743,7 @@ id: nextVoucherId(),
     saveAccounts();
     try { addActivity("accounts", "دمج كود مكرر " + t.code + ": اتحذف الصف الفاضي " + s.id + " واتضاف رصيده الافتتاحي للصف " + t.id); } catch (e) { }
     if (typeof renderAccounts === "function") renderAccounts();
-    return { ok: true, msg: "تم الدمج." };
+    return { ok: true, msg: "تم التصحيح على الجهاز ده فقط — السحابة ما اتلمستش." };
   }
   function dupCodesShow() {
     const old = document.getElementById("dupCodesOverlay");
@@ -23769,7 +23798,7 @@ id: nextVoucherId(),
         if (!window.confirm("دمج الصف " + s + " في الصف " + t + "؟ هيتاخد نسخة احتياطية الأول.")) return;
         const r = dupMergeRow(t, s);
         const m = document.getElementById("dupCodesMsg");
-        if (m) m.textContent = r.msg || (r.ok ? "تم الدمج." : "مش ممكن.");
+        if (m) m.textContent = r.msg || (r.ok ? "تم التصحيح على الجهاز ده فقط — السحابة ما اتلمستش." : "مش ممكن.");
         if (r.ok) setTimeout(function () { dupCodesShow(); }, 600);
       });
     });
