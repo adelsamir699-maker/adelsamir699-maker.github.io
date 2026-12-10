@@ -34688,6 +34688,43 @@ const pwEye = document.getElementById("btnShowPass");
   function dupMergeLedgerSave(o) {
     try { localStorage.setItem(dupMergeLedgerKey(), JSON.stringify(o)); } catch (e) { }
   }
+  /* 🧱 بناء 509: نسخة أمان قبل أي دمج. الدمج بيكتب صف واحد في التخزين المحلي فيه
+     دليل الحسابات والقيود كاملين بتاريخ واضح، ولو أي حاجة طلعت غلط بنرجّع الجهاز
+     لحالته قبل الدمج بكلمة واحدة: window.MZ_DUPMERGE_RESTORE() */
+  function dupMergeBackupKey() {
+    let o = "";
+    try { o = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { o = ""; }
+    return "mizan_dupmerge_backup:" + (o || "noorg");
+  }
+  function dupMergeSnapshot(localArr) {
+    try {
+      const pack = { at: new Date().toISOString(), accounts: localArr || [], journal: journalEntries || [] };
+      localStorage.setItem(dupMergeBackupKey(), JSON.stringify(pack));
+      return true;
+    } catch (e) { return false; }
+  }
+  function dupMergeRestore() {
+    try {
+      const raw = localStorage.getItem(dupMergeBackupKey());
+      if (!raw) return "مفيش نسخة محفوظة";
+      const pack = JSON.parse(raw);
+      if (Array.isArray(pack.accounts)) {
+        accounts = pack.accounts;
+        try { accountsCacheSet(JSON.stringify(pack.accounts)); } catch (e) { }
+        try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(pack.accounts)); } catch (e) { }
+      }
+      if (Array.isArray(pack.journal)) {
+        journalEntries = pack.journal;
+        try { localStorage.setItem(LS_JOURNAL, JSON.stringify(pack.journal)); } catch (e) { }
+      }
+      try { localStorage.removeItem(dupMergeLedgerKey()); } catch (e) { }
+      try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
+      try { if (typeof renderRejectedBar === "function") renderRejectedBar(); } catch (e) { }
+      try { addActivity("رجوع لنسخة ما قبل الدمج", "اترجعت النسخة المحفوظة بتاريخ " + pack.at); } catch (e) { }
+      return "تم الرجوع للنسخة " + pack.at;
+    } catch (e) { return "فشل: " + String(e && e.message || e); }
+  }
+  try { window.MZ_DUPMERGE_RESTORE = dupMergeRestore; } catch (e) { }
   /* 🧱 بناء 507 (تشخيص): بنسجّل كل كتابة على مفاتيح دليل الحسابات — المفتاح، قيمة
      الرصيد اللي في الجديد، ومكدس النداء — عشان نعرف مين بيرجّع الصفر وبعد قد إيه. */
   function mzWatchAccountsWrites() {
@@ -34863,6 +34900,8 @@ const pwEye = document.getElementById("btnShowPass");
       if (c0 && codes[c0] && codes[c0] !== String(r.id)) dupPre.push(Number(r.id));
     });
     if (dupPre.length) {
+      /* 🧱 بناء 509: نسخة أمان كاملة قبل أي لمس. */
+      try { dupMergeSnapshot(localArr); } catch (e) { }
       const keep = localArr.filter(function (r) { return !r || dupPre.indexOf(Number(r.id)) < 0; });
       try { accountsCacheSet(JSON.stringify(keep)); } catch (e) { }
       try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(keep)); } catch (e) { }
