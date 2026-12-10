@@ -34632,45 +34632,6 @@ const pwEye = document.getElementById("btnShowPass");
      يتشال من الكاش مع تحذير ظاهر — ما فيش إعادة نشر صامتة.
      🧱 بناء 312: لو الكود نفسه مستخدم لحساب تاني على السحابة، الصف القديم
      يتشال من الطابور والكاش كمان (بدل ما يتكرر الرفع ويرجع 409 للأبد). */
-  /* 🧱 بناء 500: دمج الحساب المكرر بدل إسقاطه.
-     الصف المحلي اللي كوده موجود على السحابة برقم تاني كان بيتشال من الدليل — فرصيده
-     الافتتاحي وقيوده كانوا بيضيعوا نهائياً (السحابة ما شافتهوش أصلاً). دلوقتي:
-     الرصيد الافتتاحي بيتضاف للصف الباقي، وكل سطر قيد وكل مرجع للحساب بيتحوّل لمعرّف
-     الصف الباقي، وبعدها بس الصف المكرر بيتشال، وبنسجّل سطر في سجل التدقيق. */
-  let dupAccountRedirect = {};
-  function repointDupAccountRefs(oldId, newId) {
-    const from = Number(oldId), to = Number(newId);
-    let lines = 0;
-    const entries = [];
-    (journalEntries || []).forEach(function (en) {
-      let hit = false;
-      ((en && en.lines) || []).forEach(function (l) {
-        if (l && Number(l.accountId) === from) { l.accountId = to; hit = true; lines++; }
-      });
-      if (hit) entries.push(Number(en.id));
-    });
-    [vouchers, treasury, txs, supplierTxs].forEach(function (arr) {
-      (arr || []).forEach(function (r) {
-        if (r && Number(r.accountId) === from) r.accountId = to;
-      });
-    });
-    return { lines: lines, entries: entries };
-  }
-  /* بعد ما القيود تنزل من السحابة، أي سطر لسه شايل معرّف الحساب اللي اتدمج بيتحوّل
-     للصف الباقي — وإلا القيد بيرجع يتيتّم مع أول سحب. */
-  function applyDupAccountRedirect() {
-    const keys = Object.keys(dupAccountRedirect);
-    if (!keys.length) return 0;
-    let n = 0;
-    (journalEntries || []).forEach(function (en) {
-      ((en && en.lines) || []).forEach(function (l) {
-        if (!l) return;
-        const to = dupAccountRedirect[String(Number(l.accountId))];
-        if (to != null && Number(l.accountId) !== Number(to)) { l.accountId = Number(to); n++; }
-      });
-    });
-    return n;
-  }
   function mergeAccountsCloudLocal(cloudArr, localArr) {
     cloudArr = Array.isArray(cloudArr) ? cloudArr : [];
     localArr = Array.isArray(localArr) ? localArr : [];
@@ -34709,58 +34670,39 @@ const pwEye = document.getElementById("btnShowPass");
           "تحذير: تعديل الحساب " + lc + " اتلغى لأن الكود مستخدم لحساب تاني على السحابة — السحابة هي المصدر.");
       }
     });
-    let movedTotal = 0, repointedTotal = 0;
+    const keptDup = [];
     localArr.forEach(function (r) {
       if (!r || r.id == null || seen[String(r.id)]) return;
       const id = Number(r.id);
       const code = String(r.code || "").trim();
       const duplicate = !!(code && codes[code] && codes[code] !== String(id));
-      /* 🧱 بناء 500: الدمج الحقيقي. الرصيد الافتتاحي للصف المحلي بيتضاف للصف الباقي
-         اللي على السحابة، وكل سطور القيود والمراجع بتتحوّل لمعرّفه، وبعدها الصف بيتشال.
-         لو الصف الباقي مش موجود لأي سبب، الصف المحلي يفضل زي ما هو (وقفة أمان). */
+      /* 🛑 بناء 499 (وقفة أمان): الصف المكرر ما بيتشالش من الجهاز خلاص.
+         إسقاطه كان بيضيّع رصيده الافتتاحي وقيوده نهائياً، لأن الرصيد ده موجود على
+         الجهاز بس (السحابة رافضاه كتكرار) ومش بيرجع بالسحب. الصف يفضل في الدليل
+         برصيده، ويتشال من طابور الرفع بس عشان ما يفضلش يحاول ويرجع مرفوض للأبد.
+         التحذير يظهر ويسمّي الكود، وصفوف الدليل ما بتتعلمش مرفوضة (بناء 497). */
       if (duplicate) {
-        const survivorId = Number(codes[code]);
-        const survivor = cloudArr.filter(function (x) { return x && Number(x.id) === survivorId; })[0];
-        if (!survivor) { extras.push(r); return; }
-        const moved = Number(r.openingBalance || 0);
-        survivor.openingBalance = Number(survivor.openingBalance || 0) + moved;
-        const rp = repointDupAccountRefs(id, survivorId);
-        dupAccountRedirect[String(id)] = survivorId;
-        movedTotal += moved;
-        repointedTotal += rp.lines;
-        try {
-          addActivity("دمج حساب مكرر",
-            "الكود " + code + ": " +
-            (moved ? "رصيد افتتاحي " + moved.toFixed(2) + " اتنقل من الحساب #" + id + " إلى الحساب #" + survivorId +
-              " (بقى " + Number(survivor.openingBalance || 0).toFixed(2) + ")" : "الصف المكرر #" + id + " اتشال ورصيده صفر") +
-            (rp.lines ? "، و" + rp.lines + " سطر قيد اتحوّل للحساب الباقي" : "") + ".");
-        } catch (e) { }
+        extras.push(r);
+        keptDup.push(id);
         if (pendingSet.has(id)) {
-          warnAccountOnce("dupmerge:" + code + ":" + id,
-            "تم دمج حساب مكرر بالكود " + code + ": رصيده " + moved.toFixed(2) + " اتنقل للحساب الباقي وقيوده اتحوّلت — مفيش حاجة ضاعت.");
+          warnAccountOnce("dupkeep:" + code + ":" + id,
+            "تحذير: حساب محلي بالكود " + code + " مكرر مع حساب على السحابة — سايبه على الجهاز برصيده لحد ما يتصلّح الدمج.");
         }
-        dropped.push(r);
-        droppedIds.push(id);
         return;
       }
       if (pendingSet.has(id) && !removedSet.has(id)) extras.push(r);
       else { dropped.push(r); droppedIds.push(id); }
     });
-    if (purge.length || droppedIds.length) {
+    if (purge.length || droppedIds.length || keptDup.length) {
       const nextPending = new Set(pendingSet), nextRemoved = new Set(removedSet);
-      purge.concat(droppedIds).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
+      purge.concat(droppedIds).concat(keptDup).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
       try { outboxSave("accounts", nextPending, nextRemoved); } catch (e) { }
     }
     if (dropped.length) {
       warnAccountOnce("stale:" + droppedIds.join(",").slice(0, 80),
         "تحذير: " + dropped.length + " حساب محلي مش موجود على السحابة اتشال من الكاش عشان ما يرجعش بعد حذفه — راجع الدليل لو متوقع.");
     }
-    /* 🧱 بناء 501: بعد أي دمج أو إسقاط، الكاش ومفتاح الإقلاع لازم ياخدوا نفس الدليل.
-       وإلا الصف المكرر بيرجع من نسخة قديمة عند الإقلاع، والرصيد يتحوّل تاني (مضاعفة). */
-    if (movedTotal || droppedIds.length) {
-      try { accountsCacheSet(JSON.stringify(cloudArr.concat(extras))); } catch (e) { }
-    }
-    return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length, transferred: movedTotal, repointed: repointedTotal };
+    return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length };
   }
 
   /* 🧱 بناء 257 (بند #14): حالة الوردية ما ترجعش لورا بعد الدمج.
@@ -34863,10 +34805,6 @@ const pwEye = document.getElementById("btnShowPass");
          بيوقف adoptCloud في نصه من بناء 478 (الحسابات بس هي اللي كانت بتتسحب،
          والباقي ما يتطبّقش، وفحص العدّ ما بيوصلوش). اتظبط جوه البلوك. */
       if (am.extras > 0) changed.push("accounts");
-      /* 🧱 بناء 500: الدمج غيّر رصيد الصف الباقي ⇒ الحسابات تتعلّم متغيرة وتترفع،
-         والقيود اللي اتحوّلت لمعرّفه تترفع كمان — وإلا الرصيد يفضل على الجهاز بس. */
-      if (am.transferred || am.dropped) changed.push("accounts");
-      if (am.repointed) changed.push("journal_entries");
       try { renderRejectedBar(); } catch (e) { }
     } else {
       A.accountsCloudUnknown = true;
@@ -34895,7 +34833,6 @@ const pwEye = document.getElementById("btnShowPass");
     // 🧾 بناء 190: تأمين «إنستا باي»/«المحفظة» الافتراضيتين بعد اعتماد السحابة
     ensureDefaultTreasuries();
     step("journal_entries", S.journalEntries, journalEntries, function (v) { journalEntries = v; });
-    try { if (applyDupAccountRedirect()) changed.push("journal_entries"); } catch (e) { }
     // 🧱 بناء 186: بعد دمج السندات/القيود من السحابة، نحدّث «أرضية» الأرقام
     if (typeof idFloorsLoad === "function") idFloorsLoad();
     // 🧾 بناء 201: نقرأ أرضيات الأرقام المشتركة بين الأجهزة (organizations.settings) — max فقط
