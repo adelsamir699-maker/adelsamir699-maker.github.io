@@ -3983,6 +3983,42 @@
         "<th style='padding:6px;text-align:right;border-bottom:2px solid #ddd'>التاريخ</th></tr></thead>" +
         "<tbody>" + rows + "</tbody></table>";
     }
+    /* 🧱 بناء 511: زرار «رجوع آخر دمج» جوه الشاشة نفسها — العميل مش هيفتح الكونسول.
+       بيبان بس لو فيه نسخة أمان محفوظة، وبيقول تاريخها. */
+    try {
+      let bk = null;
+      try { bk = JSON.parse(localStorage.getItem(dupMergeBackupKey()) || "null"); } catch (e) { bk = null; }
+      const old = document.getElementById("mzUndoMergeBox");
+      if (old) old.remove();
+      if (bk && bk.at) {
+        const box2 = document.createElement("div");
+        box2.id = "mzUndoMergeBox";
+        box2.style.cssText = "margin-top:12px;padding:10px 12px;border:1px solid #f0c36d;background:#fffbe6;border-radius:10px;text-align:right";
+        const txt = document.createElement("div");
+        txt.style.cssText = "font-size:12.5px;margin-bottom:8px;line-height:1.7";
+        txt.textContent = "فيه نسخة أمان محفوظة من قبل آخر دمج بتاريخ " + rejDateText(Date.parse(bk.at)) +
+          " (" + (Array.isArray(bk.accounts) ? bk.accounts.length : 0) + " حساب و" +
+          (Array.isArray(bk.journal) ? bk.journal.length : 0) + " قيد). لو الأرصدة بعد الدمج غلط، ارجع للحالة اللي قبلها.";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn";
+        btn.style.cssText = "padding:7px 14px;font-size:13px;border-radius:8px;cursor:pointer";
+        btn.textContent = "↩ رجوع آخر دمج";
+        btn.addEventListener("click", function () {
+          try {
+            if (!confirm("ترجّع دليل الحسابات والقيود لحالتهم قبل آخر دمج (" + rejDateText(Date.parse(bk.at)) + ")؟")) return;
+            const res = (typeof dupMergeRestore === "function") ? dupMergeRestore() : "مش متاح";
+            try { toast(res, "info"); } catch (e) { }
+            try { renderRejectedBar(); } catch (e) { }
+            try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
+            try { hideModal("mRejectedRows"); } catch (e) { }
+          } catch (e) { }
+        });
+        box2.appendChild(txt);
+        box2.appendChild(btn);
+        box.appendChild(box2);
+      }
+    } catch (e) { }
     showModal("mRejectedRows");
   }
 
