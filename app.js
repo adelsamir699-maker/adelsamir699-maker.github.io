@@ -4002,7 +4002,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn";
-        btn.style.cssText = "padding:7px 14px;font-size:13px;border-radius:8px;cursor:pointer";
+        btn.style.cssText = "background:#7a1f1f;color:#fff;border:0;padding:9px 20px;border-radius:8px;cursor:pointer;font:700 13px system-ui,Tahoma,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.18)";
         btn.textContent = "↩ رجوع آخر دمج";
         btn.addEventListener("click", function () {
           try {
