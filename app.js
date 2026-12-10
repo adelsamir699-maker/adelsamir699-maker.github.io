@@ -34696,6 +34696,11 @@ const pwEye = document.getElementById("btnShowPass");
     try { o = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { o = ""; }
     return "mizan_dupmerge_backup:" + (o || "noorg");
   }
+  function dupMergeHoldKey() {
+    let o = "";
+    try { o = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { o = ""; }
+    return "mizan_dupmerge_hold:" + (o || "noorg");
+  }
   function dupMergeSnapshot(localArr) {
     try {
       const pack = { at: new Date().toISOString(), accounts: localArr || [], journal: journalEntries || [] };
@@ -34720,7 +34725,15 @@ const pwEye = document.getElementById("btnShowPass");
       try { localStorage.removeItem(dupMergeLedgerKey()); } catch (e) { }
       try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
       try { if (typeof renderRejectedBar === "function") renderRejectedBar(); } catch (e) { }
-      try { addActivity("رجوع لنسخة ما قبل الدمج", "اترجعت النسخة المحفوظة بتاريخ " + pack.at); } catch (e) { }
+      /* 🧱 بناء 510: الرجوع محلي بس، فلازم نمنع الدمج إنه يعيد التحويل قبل ما الرفع
+         يرجّع السحابة، وبنعلّم الحسابات متغيرة عشان تترفع بقيم النسخة. */
+      try {
+        const hold = {};
+        (pack.accounts || []).forEach(function (r) { if (r && r.id != null) hold[String(r.id)] = Number(r.openingBalance || 0); });
+        localStorage.setItem(dupMergeHoldKey(), JSON.stringify({ at: pack.at, values: hold }));
+      } catch (e) { }
+      try { if (typeof accountsMarkAllDirty === "function") accountsMarkAllDirty(); } catch (e) { }
+      try { addActivity("رجوع لنسخة ما قبل الدمج", "اترجعت النسخة المحفوظة بتاريخ " + pack.at + " والحسابات اتعلّمت للرفع بقيم النسخة"); } catch (e) { }
       return "تم الرجوع للنسخة " + pack.at;
     } catch (e) { return "فشل: " + String(e && e.message || e); }
   }
@@ -34916,6 +34929,16 @@ const pwEye = document.getElementById("btnShowPass");
          اللي على السحابة، وكل سطور القيود والمراجع بتتحوّل لمعرّفه، وبعدها الصف بيتشال.
          لو الصف الباقي مش موجود لأي سبب، الصف المحلي يفضل زي ما هو (وقفة أمان). */
       if (duplicate) {
+        /* 🧱 بناء 510: لو في نسخة رجوع لسه ما اترفعتش، ممنوع تحويل جديد — بنسيب الصف
+           زي ما هو (وقفة) لحد ما السحابة تاخد قيم النسخة، وبعدها التحويل يرجع يشتغل. */
+        let hold = null;
+        try { hold = JSON.parse(localStorage.getItem(dupMergeHoldKey()) || "null"); } catch (e) { hold = null; }
+        if (hold && hold.values) {
+          const cloudVal = Number(pulledOpen[String(codes[code])]);
+          const snapVal = hold.values[String(codes[code])];
+          if (snapVal != null && cloudVal !== Number(snapVal)) { extras.push(r); return; }
+          try { localStorage.removeItem(dupMergeHoldKey()); } catch (e) { }
+        }
         const survivorId = Number(codes[code]);
         const survivor = cloudArr.filter(function (x) { return x && Number(x.id) === survivorId; })[0];
         if (!survivor) { extras.push(r); return; }
