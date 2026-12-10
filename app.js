@@ -34699,6 +34699,10 @@ const pwEye = document.getElementById("btnShowPass");
       if (c) codes[c] = String(r.id);
     });
     accountsCloudCodes = codes;
+    /* 🧱 بناء 504: لقطة لقيم السحابة قبل أي تعديل — بنقارن بيها بعدين عشان نعرف
+       إذا السحابة لسه ما استلمتش الرصيد المدموج. */
+    const pulledOpen = {};
+    cloudArr.forEach(function (x) { if (x && x.id != null) pulledOpen[String(x.id)] = Number(x.openingBalance || 0); });
     accountsCloudReady = true;
     try { accountsCloudOrg = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { accountsCloudOrg = ""; }
     let pending = [], removed = [];
@@ -34805,7 +34809,26 @@ const pwEye = document.getElementById("btnShowPass");
     /* 🧱 بناء 501: بعد أي دمج أو إسقاط، الكاش ومفتاح الإقلاع لازم ياخدوا نفس الدليل.
        وإلا الصف المكرر بيرجع من نسخة قديمة عند الإقلاع، والرصيد يتحوّل تاني (مضاعفة). */
     if (movedTotal || droppedIds.length) {
-      /* 🧱 بناء 503: نكتب الدليل وبعدها نقراه من التخزين مش من الذاكرة — لو القيمة
+      /* 🧱 بناء 504: السحب اللي بيحصل بعد الدمج ممكن يرجّع الرصيد القديم من السحابة قبل
+       ما الرفع يخلص، فيبان الرصيد صفر في نفس الجلسة. بنثبّت القيمة المؤكدة من السجل
+       على الصف الباقي لحد ما السحابة نفسها تطابقها، وبعدها السطر يتعلّم «مستقر» وبنبطّل
+       التدخّل نهائياً (لو المستخدم عدّل الرصيد بعدها، تعديله هو اللي يحكم). */
+    try {
+      const led2 = dupMergeLedgerLoad();
+      const out2 = cloudArr.concat(extras);
+      let ledChanged = false, forced = 0;
+      Object.keys(led2).forEach(function (k) {
+        const e = led2[k];
+        if (!e || e.confirmed == null || e.state === "settled") return;
+        const row = out2.filter(function (x) { return x && Number(x.id) === Number(e.survivor); })[0];
+        if (!row) return;
+        if (Number(pulledOpen[String(e.survivor)]) === Number(e.confirmed)) { e.state = "settled"; ledChanged = true; return; }
+        if (Number(row.openingBalance || 0) !== Number(e.confirmed)) { row.openingBalance = Number(e.confirmed); forced++; }
+      });
+      if (ledChanged) dupMergeLedgerSave(led2);
+      if (forced) { try { accountsCacheSet(JSON.stringify(out2)); } catch (e) { } }
+    } catch (e) { }
+    /* 🧱 بناء 503: نكتب الدليل وبعدها نقراه من التخزين مش من الذاكرة — لو القيمة
          اللي على القرص مش هي اللي في الذاكرة، نكتبها تاني من الدمج. */
       try {
         const mergedJson = JSON.stringify(cloudArr.concat(extras));
