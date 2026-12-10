@@ -28802,8 +28802,8 @@ id: nextVoucherId(),
       if (!t || t.deleted) return;
       const kind = treasuryLineKind(t.type || "cash");
       if (kind !== type) return;
-      // بناء 515: رصيد مخزّن بلا قيد ⇒ سطر منفصل باسمه، مش مدموج في سطر الصناديق
-      if (typeof treasuryBoxUnsettled === "function" && treasuryBoxUnsettled(t)) return;
+      /* بناء 517: الصندوق بيفضل في سطره برصيد دليله، والفرق اللي مش في الدليل
+         بيظهر في سطر منفصل باسمه (treasuryUnsettledRows) — مش بنستثني الصندوق كله. */
       const a = accForTreasuryAcc(t);
       if (!a || seen[Number(a.id)]) return;   // إنستا باي والبنك نفس الحساب ⇒ عد مرة واحدة
       seen[Number(a.id)] = 1;
