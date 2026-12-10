@@ -89,7 +89,38 @@
       }
     } catch (e) { }
   }
+  /* 🧱 بناء 505: أي كتابة لدليل الحسابات بتمر على السجل — القيمة المؤكدة للدمج بتتطبق
+     على الصف الباقي في كل كتابة، فأي مصدر (سحب قديم، بث فوري، حفظ متأخر) ما يقدرش
+     يرجّع الرصيد المدموج لصفر. بيسكت خالص بعد ما السحابة تطابق القيمة (settled). */
+  function dupMergeApplyToJson(json) {
+    try {
+      const led = dupMergeLedgerLoad();
+      const keys = Object.keys(led);
+      if (!keys.length || !json) return json;
+      const arr = JSON.parse(json);
+      if (!Array.isArray(arr)) return json;
+      if (!applyDupMergeLedgerNow(arr)) return json;
+      return JSON.stringify(arr);
+    } catch (e) { return json; }
+  }
+  function applyDupMergeLedgerNow(arr) {
+    if (!Array.isArray(arr)) return 0;
+    let n = 0;
+    try {
+      const led = dupMergeLedgerLoad();
+      Object.keys(led).forEach(function (k) {
+        const e = led[k];
+        if (!e || e.confirmed == null || e.state === "settled") return;
+        const row = arr.filter(function (r) { return r && Number(r.id) === Number(e.survivor); })[0];
+        if (row && Number(row.openingBalance || 0) !== Number(e.confirmed)) {
+          row.openingBalance = Number(e.confirmed); n++;
+        }
+      });
+    } catch (e) { }
+    return n;
+  }
   function accountsCacheSet(json) {
+    try { json = dupMergeApplyToJson(json); } catch (e) { }
     try {
       localStorage.setItem(accountsKey(), json);
       localStorage.setItem(LS_ACCOUNTS_ORG, accountsOrgTag());
@@ -34632,6 +34663,150 @@ const pwEye = document.getElementById("btnShowPass");
      يتشال من الكاش مع تحذير ظاهر — ما فيش إعادة نشر صامتة.
      🧱 بناء 312: لو الكود نفسه مستخدم لحساب تاني على السحابة، الصف القديم
      يتشال من الطابور والكاش كمان (بدل ما يتكرر الرفع ويرجع 409 للأبد). */
+  /* 🧱 بناء 500: دمج الحساب المكرر بدل إسقاطه.
+     الصف المحلي اللي كوده موجود على السحابة برقم تاني كان بيتشال من الدليل — فرصيده
+     الافتتاحي وقيوده كانوا بيضيعوا نهائياً (السحابة ما شافتهوش أصلاً). دلوقتي:
+     الرصيد الافتتاحي بيتضاف للصف الباقي، وكل سطر قيد وكل مرجع للحساب بيتحوّل لمعرّف
+     الصف الباقي، وبعدها بس الصف المكرر بيتشال، وبنسجّل سطر في سجل التدقيق. */
+  /* 🧱 بناء 503: سجل تحويلات دائم لكل شركة — التحويل بيتم مرة واحدة بالضبط.
+     المفتاح = معرّف الصف المسقوط + معرّف الصف الباقي. بنسجّل (الرصيد الأساسي وقت
+     أول مرة + المبلغ) قبل التنفيذ، والرصيد المستهدف بيتحسب **بالجمع المطلق** مش
+     بالزيادة ⇒ لو التحويل اتنفذ تاني (نسخة قديمة من الصف رجعت من مفتاح محلي)
+     النتيجة نفسها، مش مضاعفة. وبنعلّم السطر «تم» بعد التنفيذ للتشخيص. */
+  function dupMergeLedgerKey() {
+    let o = "";
+    try { o = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { o = ""; }
+    return "mizan_dupmerge_v1:" + (o || "noorg");
+  }
+  function dupMergeLedgerLoad() {
+    try { return JSON.parse(localStorage.getItem(dupMergeLedgerKey()) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function dupMergeLedgerSave(o) {
+    try { localStorage.setItem(dupMergeLedgerKey(), JSON.stringify(o)); } catch (e) { }
+  }
+  /* 🧱 بناء 507 (تشخيص): بنسجّل كل كتابة على مفاتيح دليل الحسابات — المفتاح، قيمة
+     الرصيد اللي في الجديد، ومكدس النداء — عشان نعرف مين بيرجّع الصفر وبعد قد إيه. */
+  function mzWatchAccountsWrites() {
+    try {
+      if (window.__mzWatchOn) return;
+      window.__mzWatchOn = true;
+      window.__mzWrites = [];
+      const orig = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = function (k, v) {
+        try {
+          if (typeof k === "string" && k.indexOf("mizan_accounts_v1") === 0) {
+            let ob = null;
+            try {
+              const arr = JSON.parse(v);
+              const row = (arr || []).filter(function (r) { return String(r && r.code) === "1.1.1"; })[0];
+              ob = row ? Number(row.openingBalance || 0) : null;
+            } catch (e) { }
+            window.__mzWrites.push({ k: k, t: Date.now(), rows: String(v).length, ob111: ob,
+              stack: String((new Error().stack) || "").split("\n").slice(1, 8).join(" < ") });
+            if (window.__mzWrites.length > 80) window.__mzWrites.shift();
+          }
+        } catch (e) { }
+        return orig(k, v);
+      };
+    } catch (e) { }
+  }
+  /* 🧱 بناء 507: بعد الدمج ما بنعتمدش على الذاكرة — بنسحب دليل الحسابات من السحابة في
+     نفس الجلسة، وبنستبدل بيه الصفوف اللي على السحابة (والصفوف المحلية اللي لسه ما
+     اترفعتش بتفضل زي ما هي، مفيش حذف)، وبنعيد رسم الشاشة من اللي وصل. لو السحب فشل
+     بنقول للمستخدم «اتحدث من السحابة» بدل ما نعرض رقم مش مؤكد. */
+  function dupMergeReconcile() {
+    const led0 = dupMergeLedgerLoad();
+    const open = Object.keys(led0).filter(function (k) {
+      const e = led0[k]; return e && e.confirmed != null && e.state !== "settled";
+    });
+    if (!open.length) return;
+    const confirmed = {};
+    open.forEach(function (k) { confirmed[String(led0[k].survivor)] = Number(led0[k].confirmed); });
+    let tries = 0;
+    const finish = function (rows, ok) {
+      if (ok && Array.isArray(rows) && rows.length) {
+        const cloudIds = {};
+        rows.forEach(function (r) { if (r && r.id != null) cloudIds[String(r.id)] = 1; });
+        const extras = (accounts || []).filter(function (r) { return r && r.id != null && !cloudIds[String(r.id)]; });
+        const next = rows.concat(extras);
+        Object.keys(confirmed).forEach(function (sid) {
+          const row = next.filter(function (r) { return r && String(r.id) === String(sid); })[0];
+          if (row && Number(row.openingBalance || 0) !== confirmed[sid]) row.openingBalance = confirmed[sid];
+        });
+        accounts = next;
+        try { accountsCacheSet(JSON.stringify(next)); } catch (e) { }
+        try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(next)); } catch (e) { }
+        try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e) { }
+        try { if (typeof renderRejectedBar === "function") renderRejectedBar(); } catch (e) { }
+        const led = dupMergeLedgerLoad();
+        let settled = 0;
+        Object.keys(confirmed).forEach(function (sid) {
+          const row = rows.filter(function (r) { return r && String(r.id) === String(sid); })[0];
+          if (row && Number(row.openingBalance || 0) === confirmed[sid]) {
+            Object.keys(led).forEach(function (k) { if (String(led[k].survivor) === String(sid)) { led[k].state = "settled"; settled++; } });
+          }
+        });
+        if (settled) dupMergeLedgerSave(led);
+        return;
+      }
+      try {
+        if (typeof toast === "function") toast("اتحدث من السحابة — الأرقام مش مؤكدة، اضغط «تحديث من السحابة».", "warn");
+      } catch (e) { }
+    };
+    const tick = function () {
+      tries++;
+      let p;
+      try { p = (DATA && DATA.readComplete) ? DATA.readComplete("accounts") : Promise.reject(new Error("no pull")); }
+      catch (e) { p = Promise.reject(e); }
+      Promise.resolve(p).then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) throw new Error("empty");
+        let pending = false;
+        rows.forEach(function (r) {
+          if (r && confirmed[String(r.id)] != null && Number(r.openingBalance || 0) !== confirmed[String(r.id)]) pending = true;
+        });
+        if (pending && tries < 6) { setTimeout(tick, 2500); return; }
+        finish(rows, true);
+      }).catch(function () {
+        if (tries < 6) { setTimeout(tick, 2500); return; }
+        finish(null, false);
+      });
+    };
+    setTimeout(tick, 2500);
+  }
+  let dupAccountRedirect = {};
+  function repointDupAccountRefs(oldId, newId) {
+    const from = Number(oldId), to = Number(newId);
+    let lines = 0;
+    const entries = [];
+    (journalEntries || []).forEach(function (en) {
+      let hit = false;
+      ((en && en.lines) || []).forEach(function (l) {
+        if (l && Number(l.accountId) === from) { l.accountId = to; hit = true; lines++; }
+      });
+      if (hit) entries.push(Number(en.id));
+    });
+    [vouchers, treasury, txs, supplierTxs].forEach(function (arr) {
+      (arr || []).forEach(function (r) {
+        if (r && Number(r.accountId) === from) r.accountId = to;
+      });
+    });
+    return { lines: lines, entries: entries };
+  }
+  /* بعد ما القيود تنزل من السحابة، أي سطر لسه شايل معرّف الحساب اللي اتدمج بيتحوّل
+     للصف الباقي — وإلا القيد بيرجع يتيتّم مع أول سحب. */
+  function applyDupAccountRedirect() {
+    const keys = Object.keys(dupAccountRedirect);
+    if (!keys.length) return 0;
+    let n = 0;
+    (journalEntries || []).forEach(function (en) {
+      ((en && en.lines) || []).forEach(function (l) {
+        if (!l) return;
+        const to = dupAccountRedirect[String(Number(l.accountId))];
+        if (to != null && Number(l.accountId) !== Number(to)) { l.accountId = Number(to); n++; }
+      });
+    });
+    return n;
+  }
   function mergeAccountsCloudLocal(cloudArr, localArr) {
     cloudArr = Array.isArray(cloudArr) ? cloudArr : [];
     localArr = Array.isArray(localArr) ? localArr : [];
@@ -34644,6 +34819,10 @@ const pwEye = document.getElementById("btnShowPass");
       if (c) codes[c] = String(r.id);
     });
     accountsCloudCodes = codes;
+    /* 🧱 بناء 504: لقطة لقيم السحابة قبل أي تعديل — بنقارن بيها بعدين عشان نعرف
+       إذا السحابة لسه ما استلمتش الرصيد المدموج. */
+    const pulledOpen = {};
+    cloudArr.forEach(function (x) { if (x && x.id != null) pulledOpen[String(x.id)] = Number(x.openingBalance || 0); });
     accountsCloudReady = true;
     try { accountsCloudOrg = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { accountsCloudOrg = ""; }
     let pending = [], removed = [];
@@ -34670,39 +34849,118 @@ const pwEye = document.getElementById("btnShowPass");
           "تحذير: تعديل الحساب " + lc + " اتلغى لأن الكود مستخدم لحساب تاني على السحابة — السحابة هي المصدر.");
       }
     });
-    const keptDup = [];
+    /* 🧱 بناء 503: الصف المكرر بيتشال من كل مفاتيح الدليل المحلي (مفتاح الشركة، مفتاح
+       ما قبل الدخول، والكاش القديم) **قبل** أي تحويل — عشان ما يرجعش من نسخة قديمة
+       ويتحوّل رصيده تاني. التحويل نفسه محمي بالسجل كمان، فالحماية مزدوجة. */
+    const dupPre = [];
+    localArr.forEach(function (r) {
+      if (!r || r.id == null || seen[String(r.id)]) return;
+      const c0 = String(r.code || "").trim();
+      if (c0 && codes[c0] && codes[c0] !== String(r.id)) dupPre.push(Number(r.id));
+    });
+    if (dupPre.length) {
+      const keep = localArr.filter(function (r) { return !r || dupPre.indexOf(Number(r.id)) < 0; });
+      try { accountsCacheSet(JSON.stringify(keep)); } catch (e) { }
+      try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(keep)); } catch (e) { }
+    }
+    let movedTotal = 0, repointedTotal = 0;
     localArr.forEach(function (r) {
       if (!r || r.id == null || seen[String(r.id)]) return;
       const id = Number(r.id);
       const code = String(r.code || "").trim();
       const duplicate = !!(code && codes[code] && codes[code] !== String(id));
-      /* 🛑 بناء 499 (وقفة أمان): الصف المكرر ما بيتشالش من الجهاز خلاص.
-         إسقاطه كان بيضيّع رصيده الافتتاحي وقيوده نهائياً، لأن الرصيد ده موجود على
-         الجهاز بس (السحابة رافضاه كتكرار) ومش بيرجع بالسحب. الصف يفضل في الدليل
-         برصيده، ويتشال من طابور الرفع بس عشان ما يفضلش يحاول ويرجع مرفوض للأبد.
-         التحذير يظهر ويسمّي الكود، وصفوف الدليل ما بتتعلمش مرفوضة (بناء 497). */
+      /* 🧱 بناء 500: الدمج الحقيقي. الرصيد الافتتاحي للصف المحلي بيتضاف للصف الباقي
+         اللي على السحابة، وكل سطور القيود والمراجع بتتحوّل لمعرّفه، وبعدها الصف بيتشال.
+         لو الصف الباقي مش موجود لأي سبب، الصف المحلي يفضل زي ما هو (وقفة أمان). */
       if (duplicate) {
-        extras.push(r);
-        keptDup.push(id);
-        if (pendingSet.has(id)) {
-          warnAccountOnce("dupkeep:" + code + ":" + id,
-            "تحذير: حساب محلي بالكود " + code + " مكرر مع حساب على السحابة — سايبه على الجهاز برصيده لحد ما يتصلّح الدمج.");
+        const survivorId = Number(codes[code]);
+        const survivor = cloudArr.filter(function (x) { return x && Number(x.id) === survivorId; })[0];
+        if (!survivor) { extras.push(r); return; }
+        const moved = Number(r.openingBalance || 0);
+        /* 🧱 بناء 503: الرصيد المستهدف بيتحسب من السجل (أساس + مبلغ) مش بالزيادة على
+           اللي في الذاكرة — فالتحويل ما يتنفذش مرتين لو الصف رجع من نسخة قديمة. */
+        const lkey = String(id) + ">" + survivorId;
+        const led = dupMergeLedgerLoad();
+        const prev = led[lkey];
+        let target, firstTime = false;
+        if (prev) {
+          target = Number(prev.base || 0) + Number(prev.amount || 0);
+        } else {
+          const base = Number(survivor.openingBalance || 0);
+          led[lkey] = { dropped: id, survivor: survivorId, amount: moved, base: base,
+            at: new Date().toISOString(), state: "pending" };
+          dupMergeLedgerSave(led);
+          target = base + moved;
+          firstTime = true;
         }
+        survivor.openingBalance = target;
+        const rp = repointDupAccountRefs(id, survivorId);
+        dupAccountRedirect[String(id)] = survivorId;
+        movedTotal += moved;
+        repointedTotal += rp.lines;
+        if (firstTime) try {
+          addActivity("دمج حساب مكرر",
+            "الكود " + code + ": " +
+            (moved ? "رصيد افتتاحي " + moved.toFixed(2) + " اتنقل من الحساب #" + id + " إلى الحساب #" + survivorId +
+              " (بقى " + Number(survivor.openingBalance || 0).toFixed(2) + ")" : "الصف المكرر #" + id + " اتشال ورصيده صفر") +
+            (rp.lines ? "، و" + rp.lines + " سطر قيد اتحوّل للحساب الباقي" : "") + ".");
+        } catch (e) { }
+        if (pendingSet.has(id)) {
+          warnAccountOnce("dupmerge:" + code + ":" + id,
+            "تم دمج حساب مكرر بالكود " + code + ": رصيده " + moved.toFixed(2) + " اتنقل للحساب الباقي وقيوده اتحوّلت — مفيش حاجة ضاعت.");
+        }
+        if (led[lkey]) { led[lkey].state = "done"; led[lkey].confirmed = target; dupMergeLedgerSave(led); }
+        dropped.push(r);
+        droppedIds.push(id);
         return;
       }
       if (pendingSet.has(id) && !removedSet.has(id)) extras.push(r);
       else { dropped.push(r); droppedIds.push(id); }
     });
-    if (purge.length || droppedIds.length || keptDup.length) {
+    if (purge.length || droppedIds.length) {
       const nextPending = new Set(pendingSet), nextRemoved = new Set(removedSet);
-      purge.concat(droppedIds).concat(keptDup).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
+      purge.concat(droppedIds).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
       try { outboxSave("accounts", nextPending, nextRemoved); } catch (e) { }
     }
     if (dropped.length) {
       warnAccountOnce("stale:" + droppedIds.join(",").slice(0, 80),
         "تحذير: " + dropped.length + " حساب محلي مش موجود على السحابة اتشال من الكاش عشان ما يرجعش بعد حذفه — راجع الدليل لو متوقع.");
     }
-    return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length };
+    /* 🧱 بناء 501: بعد أي دمج أو إسقاط، الكاش ومفتاح الإقلاع لازم ياخدوا نفس الدليل.
+       وإلا الصف المكرر بيرجع من نسخة قديمة عند الإقلاع، والرصيد يتحوّل تاني (مضاعفة). */
+    if (movedTotal || droppedIds.length) {
+      /* 🧱 بناء 504: السحب اللي بيحصل بعد الدمج ممكن يرجّع الرصيد القديم من السحابة قبل
+       ما الرفع يخلص، فيبان الرصيد صفر في نفس الجلسة. بنثبّت القيمة المؤكدة من السجل
+       على الصف الباقي لحد ما السحابة نفسها تطابقها، وبعدها السطر يتعلّم «مستقر» وبنبطّل
+       التدخّل نهائياً (لو المستخدم عدّل الرصيد بعدها، تعديله هو اللي يحكم). */
+    try {
+      const led2 = dupMergeLedgerLoad();
+      const out2 = cloudArr.concat(extras);
+      let ledChanged = false, forced = 0;
+      Object.keys(led2).forEach(function (k) {
+        const e = led2[k];
+        if (!e || e.confirmed == null || e.state === "settled") return;
+        const row = out2.filter(function (x) { return x && Number(x.id) === Number(e.survivor); })[0];
+        if (!row) return;
+        if (Number(pulledOpen[String(e.survivor)]) === Number(e.confirmed)) { e.state = "settled"; ledChanged = true; return; }
+        if (Number(row.openingBalance || 0) !== Number(e.confirmed)) { row.openingBalance = Number(e.confirmed); forced++; }
+      });
+      if (ledChanged) dupMergeLedgerSave(led2);
+      if (forced) { try { accountsCacheSet(JSON.stringify(out2)); } catch (e) { } }
+    } catch (e) { }
+    /* 🧱 بناء 503: نكتب الدليل وبعدها نقراه من التخزين مش من الذاكرة — لو القيمة
+         اللي على القرص مش هي اللي في الذاكرة، نكتبها تاني من الدمج. */
+      try {
+        const mergedJson = JSON.stringify(cloudArr.concat(extras));
+        accountsCacheSet(mergedJson);
+        const back = JSON.parse(localStorage.getItem(accountsKey()) || "[]");
+        const byId = {};
+        cloudArr.concat(extras).forEach(function (x) { if (x && x.id != null) byId[String(x.id)] = Number(x.openingBalance || 0); });
+        const bad = back.some(function (x) { return x && x.id != null && byId[String(x.id)] != null && Number(x.openingBalance || 0) !== byId[String(x.id)]; });
+        if (bad) accountsCacheSet(mergedJson);
+      } catch (e) { }
+    }
+    return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length, transferred: movedTotal, repointed: repointedTotal };
   }
 
   /* 🧱 بناء 257 (بند #14): حالة الوردية ما ترجعش لورا بعد الدمج.
@@ -34805,6 +35063,10 @@ const pwEye = document.getElementById("btnShowPass");
          بيوقف adoptCloud في نصه من بناء 478 (الحسابات بس هي اللي كانت بتتسحب،
          والباقي ما يتطبّقش، وفحص العدّ ما بيوصلوش). اتظبط جوه البلوك. */
       if (am.extras > 0) changed.push("accounts");
+      /* 🧱 بناء 500: الدمج غيّر رصيد الصف الباقي ⇒ الحسابات تتعلّم متغيرة وتترفع،
+         والقيود اللي اتحوّلت لمعرّفه تترفع كمان — وإلا الرصيد يفضل على الجهاز بس. */
+      if (am.transferred || am.dropped) changed.push("accounts");
+      if (am.repointed) changed.push("journal_entries");
       try { renderRejectedBar(); } catch (e) { }
     } else {
       A.accountsCloudUnknown = true;
@@ -34833,6 +35095,11 @@ const pwEye = document.getElementById("btnShowPass");
     // 🧾 بناء 190: تأمين «إنستا باي»/«المحفظة» الافتراضيتين بعد اعتماد السحابة
     ensureDefaultTreasuries();
     step("journal_entries", S.journalEntries, journalEntries, function (v) { journalEntries = v; });
+    try { if (applyDupAccountRedirect()) changed.push("journal_entries"); } catch (e) { }
+    try { if (applyDupMergeLedgerNow(accounts)) { changed.push("accounts"); try { accountsCacheSet(JSON.stringify(accounts)); } catch (e2) { } try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e3) { } } } catch (e) { }
+    /* 🧱 بناء 507: تسجيل الكتابات + مصالحة من السحابة في نفس الجلسة بعد أي دمج. */
+    try { mzWatchAccountsWrites(); } catch (e) { }
+    try { if (am.transferred || am.repointed) setTimeout(function () { try { dupMergeReconcile(); } catch (e) { } }, 1200); } catch (e) { }
     // 🧱 بناء 186: بعد دمج السندات/القيود من السحابة، نحدّث «أرضية» الأرقام
     if (typeof idFloorsLoad === "function") idFloorsLoad();
     // 🧾 بناء 201: نقرأ أرضيات الأرقام المشتركة بين الأجهزة (organizations.settings) — max فقط
