@@ -28800,7 +28800,7 @@ id: nextVoucherId(),
     let total = 0;
     (treasury || []).forEach((t) => {
       if (!t || t.deleted) return;
-      const kind = t.type || "cash";
+      const kind = treasuryLineKind(t.type || "cash");
       if (kind !== type) return;
       // بناء 515: رصيد مخزّن بلا قيد ⇒ سطر منفصل باسمه، مش مدموج في سطر الصناديق
       if (typeof treasuryBoxUnsettled === "function" && treasuryBoxUnsettled(t)) return;
@@ -28913,27 +28913,35 @@ id: nextVoucherId(),
      أي صندوق رصيده المخزّن ≠ 0 ودليله صفر ومفيش له قيد تسوية TACC ⇒ «غير مُسوّى».
      بيتعرض في المركز المالي في سطر باسمه ومبلغه (ومايتجمعش في سطر الصناديق/البنوك)،
      وليه زرار «تسوية افتتاحية» بيرحّل القيد الظاهر + سطر في سجل التدقيق. مفيش أي تغيير صامت. */
+  /* الصندوق بيتعرض على سطر «البنوك» لو نوعه بنك أو إنستا باي (بناء 516) */
+  function treasuryLineKind(kind) {
+    const k = String(kind || "cash");
+    return (k === "bank" || k === "instapay") ? "bank" : k;
+  }
+  /* الفرق اللي في الصندوق ومش في دليله: رصيد مخزّن أكبر من رصيد الحساب ⇒ فلوس ظاهرة
+     على الشاشة ومش موجودة في الدفاتر. الموجب بس هو اللي بيتعرض (لو الدليل أكبر،
+     الفلوس محسوبة خلاص في سطر الصناديق ومفيش داعي لسطر تاني). */
+  function treasuryBoxGap(t) {
+    if (!t || t.deleted) return 0;
+    const gap = bsRound(Number(t.balance || 0) - treasuryLedgerOf(t));
+    return gap > 0.005 ? gap : 0;
+  }
   function treasuryBoxUnsettled(t) {
-    if (!t || t.deleted) return false;
-    if (!bsRound(Number(t.balance || 0))) return false;
-    const hasTacc = (journalEntries || []).some(function (j) {
-      return j && String(j.refId || "") === "TACC:" + t.id;
-    });
-    if (hasTacc) return false;
-    return treasuryLedgerOf(t) === 0;
+    return treasuryBoxGap(t) > 0;
   }
   function treasuryUnsettledBoxes() {
     const out = [];
     (treasury || []).forEach(function (t) {
-      if (!treasuryBoxUnsettled(t)) return;
-      out.push({ t: t, stored: bsRound(Number(t.balance || 0)) });
+      const gap = treasuryBoxGap(t);
+      if (!gap) return;
+      out.push({ t: t, stored: bsRound(Number(t.balance || 0)), ledger: treasuryLedgerOf(t), gap: gap });
     });
     return out;
   }
   function treasuryUnsettledRows(type) {
-    return treasuryUnsettledBoxes().filter(function (x) { return (x.t.type || "cash") === type; })
+    return treasuryUnsettledBoxes().filter(function (x) { return treasuryLineKind(x.t.type) === type; })
       .map(function (x) {
-        return ["رصيد مخزّن بلا قيد — " + (x.t.name || "صندوق") + " (محتاج تسوية افتتاحية)", x.stored];
+        return ["في الصندوق ومش في الدليل — " + (x.t.name || "صندوق") + " (محتاج تسوية افتتاحية)", x.gap];
       });
   }
   function treasurySettleBox(id, silent) {
@@ -28941,16 +28949,29 @@ id: nextVoucherId(),
     if (!t) return { ok: false, reason: "missing" };
     if (!treasuryBoxUnsettled(t)) return { ok: false, reason: "settled" };
     if (!treasurySubOn()) return { ok: false, reason: "suboff" };
-    const amt = bsRound(Number(t.balance || 0));
+    if (String(t.accountCode || "").trim()) return { ok: false, reason: "linked" };
+    const amt = treasuryBoxGap(t);
+    const stored = bsRound(Number(t.balance || 0));
     const before = treasuryLedgerOf(t);
-    t.openingBalance = amt;
+    /* المبلغ الحالي لقيد التسوية (لو موجود) + الفرق ⇒ الدليل يقفل على الرصيد المخزّن بالحرف */
+    let curTacc = 0;
+    (journalEntries || []).forEach(function (jj) {
+      if (!jj || String(jj.refId || "") !== "TACC:" + t.id) return;
+      curTacc = round2((jj.lines || []).reduce(function (m, l) {
+        const acc = (accounts || []).find(function (x) { return x && Number(x.id) === Number(l.accountId); });
+        const sub = acc && String(acc.code || "").indexOf(String((treasuryParentAcc(t) || {}).code || "\u0000") + ".") === 0;
+        if (!sub) return m;
+        return m + (Number(l.debit || 0) - Number(l.credit || 0));
+      }, 0));
+    });
+    t.openingBalance = round2(curTacc + amt);
     let j = null;
     try { j = syncTreasuryOpeningEntry(t); } catch (e) { j = null; }
     saveTreasury();
     try { recalculateTreasuryBalances(); } catch (e) { }
     const after = treasuryLedgerOf(t);
     addActivity("تسوية افتتاحية لصندوق",
-      "الصندوق «" + (t.name || "") + "» رصيده المخزّن " + amt.toFixed(2) + " كان بلا أي قيد في دليله (رصيد الدليل " + before.toFixed(2) + "). " +
+      "الصندوق «" + (t.name || "") + "» رصيده المخزّن " + stored.toFixed(2) + " ودليله كان " + before.toFixed(2) + " — فرق " + amt.toFixed(2) + " بلا قيد. " +
       "اترحّل قيد «تسوية افتتاحية» بمرجع TACC:" + t.id + " بنفس المبلغ" + (j && j.number ? " (" + j.number + ")" : "") +
       "، ورصيد الدليل بقى " + after.toFixed(2) + ". مفيش أي رقم اتغيّر صامت.");
     if (!silent) {
