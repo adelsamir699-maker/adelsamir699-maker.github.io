@@ -18519,6 +18519,14 @@ id: nextVoucherId(),
   }
 
   function renderTreasury() {
+    try {
+      const lb = document.getElementById("btnLinkTreasuryAccs");
+      if (lb) {
+        const n = (typeof treasuryUnlinkedAll === "function") ? treasuryUnlinkedAll().length : 0;
+        lb.hidden = !n;
+        lb.textContent = "🔗 ربط الحسابات غير المربوطة (" + n + ")";
+      }
+    } catch (e) { }
     try { initTreasurySubAccounts(); } catch (e) { }
     const tbody = $("#dgvTreasury tbody");
     tbody.innerHTML = "";
@@ -24575,6 +24583,12 @@ id: nextVoucherId(),
   }
   // الحساب اللي بيترحل عليه الخزينة: الفرعي لو المفتاح شغال، وإلا حساب النوع
   function accForTreasuryAcc(t) {
+    /* 🔗 بناء 513: الربط اليدوي (كود الحساب على الصندوق) بيسبق كل حاجة —
+       الصندوق يقرأ رصيد الحساب ده بالظبط، من غير أي حركة أرصدة. */
+    if (t && String(t.accountCode || "").trim()) {
+      const linked = (accounts || []).find(function (x) { return x && String(x.code || "").trim() === String(t.accountCode).trim(); });
+      if (linked) return linked;
+    }
     if (t && treasurySubOn()) {
       try {
         var sub = ensureTreasuryAcc(t);
@@ -28811,6 +28825,111 @@ id: nextVoucherId(),
   function cashUnlinkedTotal(type) { return bsRound(cashUnlinkedAccounts(type).reduce(function (m, x) { return m + x.v; }, 0)); }
   function cashUnlinkedRows(type) {
     return cashUnlinkedAccounts(type).map(function (x) { return [(x.a.nameAr || "") + " (" + (x.a.code || "") + ") — رصيد غير مربوط بخزينة", x.v]; });
+  }
+  /* 🔗 بناء 513: ربط حساب نقدي غير مربوط بصندوق — من غير أي حركة أرصدة ولا تعديل قيود.
+     الربط بيتسجل على الصندوق نفسه (accountCode)، فالصندوق يبدأ يقرأ رصيد الحساب ده،
+     والسطر المنفصل «غير مربوط بخزينة» يختفي. ممنوع الربط لو الحساب مربوط بصندوق تاني،
+     ولو الربط هيغيّر رقم معروض لازم يتأكد كتصحيح ويتسجل في سجل التدقيق. */
+  function treasuryAccClaimedBy(code) {
+    const c = String(code || "").trim();
+    if (!c) return null;
+    return (treasury || []).find(function (t) {
+      return t && !t.deleted && String(t.accountCode || "").trim() === c;
+    }) || null;
+  }
+  function treasuryBoxValue(t) {
+    const a = accForTreasuryAcc(t);
+    return a ? bsRound(bsLedgerValue(a)) : 0;
+  }
+  function treasuryLinkPreview(accId, boxId) {
+    const a = (accounts || []).find(function (x) { return x && Number(x.id) === Number(accId); });
+    const t = (treasury || []).find(function (x) { return x && Number(x.id) === Number(boxId); });
+    if (!a || !t) return null;
+    const accVal = bsRound(bsLedgerValue(a));
+    const boxVal = treasuryBoxValue(t);
+    return { acc: a, box: t, accVal: accVal, boxVal: boxVal, diff: bsRound(accVal - boxVal) };
+  }
+  function treasuryLinkAcc(accId, boxId, force) {
+    const p = treasuryLinkPreview(accId, boxId);
+    if (!p) return { ok: false, reason: "missing" };
+    const code = String(p.acc.code || "").trim();
+    const claim = treasuryAccClaimedBy(code);
+    if (claim && Number(claim.id) !== Number(boxId)) {
+      toast("الحساب " + code + " مربوط بالفعل بصندوق «" + claim.name + "» — ما ينفعش يتربط بصندوق تاني.", "warning");
+      return { ok: false, reason: "claimed" };
+    }
+    if (String(p.box.accountCode || "").trim() && String(p.box.accountCode).trim() !== code) {
+      toast("الصندوق «" + p.box.name + "» مربوط بالفعل بالحساب " + p.box.accountCode + " — افصل الربط القديم الأول.", "warning");
+      return { ok: false, reason: "box_linked" };
+    }
+    if (p.diff !== 0 && !force) return { ok: false, reason: "differs", preview: p };
+    p.box.accountCode = code;
+    saveTreasury();
+    addActivity("ربط حساب بخزينة",
+      "الحساب " + code + " (" + (p.acc.nameAr || "") + ") اتربط بصندوق «" + p.box.name + "». " +
+      "رصيد الحساب " + p.accVal.toFixed(2) + "، رصيد الصندوق قبل الربط " + p.boxVal.toFixed(2) +
+      "، الفرق " + p.diff.toFixed(2) + (p.diff !== 0 ? " (اتسجل كتصحيح، مفيش أي حركة أرصدة ولا قيود)" : "") + ".");
+    try { if (typeof renderTreasury === "function") renderTreasury(); } catch (e) { }
+    return { ok: true, preview: p };
+  }
+  function treasuryUnlinkedAll() {
+    const out = [];
+    ["cash", "bank", "wallet"].forEach(function (ty) {
+      cashUnlinkedAccounts(ty).forEach(function (x) { out.push({ type: ty, a: x.a, v: x.v }); });
+    });
+    return out;
+  }
+  function openTreasuryLinkDialog() {
+    const rows = treasuryUnlinkedAll();
+    if (!rows.length) { toast("مفيش حسابات نقدية غير مربوطة — كل حساب نقدي مربوط بصندوقه.", "info"); return; }
+    const old = document.getElementById("mzLinkTreasuryModal"); if (old) old.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "mzLinkTreasuryModal";
+    wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#fff;color:#111;max-width:760px;width:100%;max-height:86vh;overflow:auto;border-radius:14px;padding:18px;font-family:inherit";
+    const typeName = { cash: "صناديق نقدية", bank: "بنوك", wallet: "محافظ" };
+    box.innerHTML = "<h3 style='margin:0 0 6px'>🔗 ربط الحسابات النقدية غير المربوطة</h3>" +
+      "<p style='margin:0 0 12px;font-size:13px;line-height:1.7'>الربط ما بيغيّرش أي رصيد ولا أي قيد — الصندوق بس يبدأ يقرأ رصيد الحساب ده، والسطر المنفصل يختفي. لو الفرق مش صفر، الربط بيتسجل كتصحيح في سجل التدقيق.</p>";
+    rows.forEach(function (r) {
+      const boxes = (treasury || []).filter(function (t) { return t && !t.deleted && (t.type || "cash") === r.type && !t.system; });
+      const row = document.createElement("div");
+      row.style.cssText = "border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin:0 0 10px";
+      const opts = boxes.map(function (t) {
+        const pv = treasuryLinkPreview(r.a.id, t.id);
+        return "<option value='" + t.id + "'>" + (t.name || "") + " — رصيده " + (pv ? pv.boxVal.toFixed(2) : "0.00") + "</option>";
+      }).join("");
+      row.innerHTML = "<div style='font-weight:600;margin-bottom:6px'>" + (r.a.nameAr || "") + " (" + (r.a.code || "") + ") — " + (typeName[r.type] || "") + " — رصيد " + Number(r.v || 0).toFixed(2) + "</div>" +
+        (boxes.length ? "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'><select data-acc='" + r.a.id + "' style='padding:6px;border-radius:8px;border:1px solid #ccc'>" + opts + "</select>" +
+          "<button data-link='" + r.a.id + "' style='padding:6px 12px;border-radius:8px;border:0;background:#166534;color:#fff;cursor:pointer'>ربط</button>" +
+          "<span style='font-size:12px;color:#555'>الربط بدون أي حركة أرصدة</span></div>"
+          : "<div style='font-size:12px;color:#a00'>مفيش صندوق من النوع ده — ضيف صندوق الأول.</div>");
+      box.appendChild(row);
+    });
+    const close = document.createElement("button");
+    close.textContent = "إغلاق";
+    close.style.cssText = "padding:8px 16px;border-radius:8px;border:1px solid #ccc;background:#f5f5f5;cursor:pointer";
+    close.onclick = function () { wrap.remove(); };
+    box.appendChild(close);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    wrap.addEventListener("click", function (ev) {
+      const b = ev.target.closest("[data-link]");
+      if (!b) return;
+      const accId = b.getAttribute("data-link");
+      const sel = box.querySelector("select[data-acc='" + accId + "']");
+      if (!sel) return;
+      let res = treasuryLinkAcc(accId, sel.value, false);
+      if (res && res.reason === "differs") {
+        const p = res.preview;
+        const msg = "ربط الحساب " + p.acc.code + " بالصندوق «" + p.box.name + "» هيغيّر الرقم المعروض:\n" +
+          "رصيد الحساب: " + p.accVal.toFixed(2) + "\nرصيد الصندوق قبل الربط: " + p.boxVal.toFixed(2) + "\nالفرق: " + p.diff.toFixed(2) +
+          "\n\nمفيش أي حركة أرصدة ولا قيود — الربط بس بيخلي الصندوق يقرأ رصيد الحساب. تسجلها كتصحيح؟";
+        if (window.confirm(msg)) res = treasuryLinkAcc(accId, sel.value, true);
+        else return;
+      }
+      if (res && res.ok) { wrap.remove(); toast("اتربط الحساب بالصندوق. مفيش أي حركة أرصدة أو قيود.", "success"); }
+    });
   }
   /* 🆕 بناء 392: حركة على حساب تجميعي (أب/مجموعة) ما بتوصلش لإجمالي مجموعتها.
      بتظهر كسطر تحذيري فقط، وبدون أي تأثير على أي إجمالي أو ربح أو حقوق ملكية. */
@@ -33427,6 +33546,8 @@ id: nextVoucherId(),
 
     /* ---- الخزينة ---- */
     $("#btnAddTreasury").addEventListener("click", () => openTreasuryDialog(null));
+    const btnLinkAccs = $("#btnLinkTreasuryAccs");
+    if (btnLinkAccs) btnLinkAccs.addEventListener("click", () => openTreasuryLinkDialog());
     $("#btnVoucherIn").addEventListener("click", () => openVoucher("in"));
     $("#btnVoucherOut").addEventListener("click", () => openVoucher("out"));
     $("#txtTreSearch").addEventListener("input", renderTreasury);
