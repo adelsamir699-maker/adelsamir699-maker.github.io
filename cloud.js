@@ -188,7 +188,11 @@
   function syncRejectMark(table, id, msg) {
     if (!table || !(Number(id) > 0)) return;
     var o = syncRejectLoad();
-    o[syncRejectK(table, id)] = { t: Date.now(), msg: String(msg || "").slice(0, 300) };
+    /* 🧱 بناء 496: العلامة بقت مربوطة بشركتها. قبل كده كانت الشركة بتشوف صفوف
+       مرفوضة بتاعة شركة تانية، والشريط يعدّها للأبد. */
+    var org = "";
+    try { org = (typeof DATA !== "undefined" && DATA.orgId && DATA.orgId()) || ""; } catch (e) { }
+    o[syncRejectK(table, id)] = { t: Date.now(), msg: String(msg || "").slice(0, 300), org: String(org || "") };
     syncRejectSave(o);
   }
   function syncRejectHas(table, id) { return !!syncRejectLoad()[syncRejectK(table, id)]; }
@@ -201,8 +205,46 @@
     var o = syncRejectLoad();
     return Object.keys(o).map(function (k) {
       var p = k.split(":");
-      return { table: p[0], id: Number(p[1]), at: o[k].t, msg: o[k].msg };
+      return { table: p[0], id: Number(p[1]), at: o[k].t, msg: o[k].msg, org: String(o[k].org || "") };
     });
+  }
+  /* 🧱 بناء 496: قائمة الشركة الحالية بس — العلامة اللي بلا شركة (نسخ قديمة) بتتحسب
+     على الشركة اللي الصف بتاعها موجود فيها. */
+  function syncRejectListFor(orgId) {
+    var org = String(orgId || "");
+    return syncRejectList().filter(function (r) {
+      if (!r.org) return true;
+      return !org || r.org === org;
+    });
+  }
+  /* الصف لسه موجود على الجهاز؟ (المصدر نفس مصدر الرفع: META[table].local) */
+  function syncRejectExists(table, id) {
+    try {
+      var m = META[String(table)];
+      if (!m || typeof m.local !== "function") return false;
+      var list = m.local() || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && Number(list[i].id) === Number(id)) return true;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+  /* 🧱 بناء 496: العلامة الميتة (صفها اتشال/اتدمج) بتتشال — كانت بتفضل في الشريط للأبد
+     وتوهم صاحب الشركة إن فيه صفوف مستنية إصلاح مش موجودة. بترجّع اللي اتشال. */
+  function syncRejectPrune(orgId) {
+    var org = String(orgId || "");
+    var o = syncRejectLoad(), gone = [];
+    Object.keys(o).forEach(function (k) {
+      var e = o[k] || {};
+      var p = k.split(":");
+      var own = !e.org || !org || String(e.org) === org;
+      if (!own) return;
+      if (syncRejectExists(p[0], Number(p[1]))) return;
+      gone.push({ table: p[0], id: Number(p[1]), at: e.t, msg: e.msg, org: String(e.org || "") });
+      delete o[k];
+    });
+    if (gone.length) syncRejectSave(o);
+    return gone;
   }
   /* الرفض الدائم = السيرفر فهم الطلب ورفضه (قيد/نوع/صلاحية/معامل). مش بنسجّل 23505 هنا
      لأنه ليه مسار معالجة خاص (resolveBatchDupRefs) وبيرجع يتبعت بعد فكّ التكرار. */
@@ -3100,6 +3142,9 @@
   try {
     window.MIZAN_SYNC_REJECT = {
       list: syncRejectList,
+      listFor: syncRejectListFor,
+      exists: syncRejectExists,
+      prune: syncRejectPrune,
       clear: syncRejectClear,
       clearAll: syncRejectClearAll,
       isPermanent: isPermanentReject

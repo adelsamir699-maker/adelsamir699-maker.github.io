@@ -3779,10 +3779,79 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  /* 🧱 بناء 496: كل علامة رفض بتظهر باسم صفها بالعربي لصاحب المحل — «فاتورة مبيعات 1800011»،
+     «حساب 1.2.1 — الصناديق النقدية» — مش برقم صف. وكل علامة مربوطة بشركتها، والعلامة
+     الميتة (صفها اتشال أو اتصحّح) بتتشال مرة واحدة مع أثر في سجل التدقيق. */
+  const REJ_TABLE_AR = {
+    accounts: "حساب", sales: "فاتورة مبيعات", purchases: "فاتورة مشتريات",
+    sale_returns: "مرتجع مبيعات", purchase_returns: "مرتجع مشتريات",
+    products: "صنف", customers: "عميل", suppliers: "مورد",
+    vouchers: "سند", treasury: "خزينة", journal_entries: "قيد", checks: "شيك"
+  };
+  function rejLocalRows(table) {
+    switch (String(table)) {
+      case "accounts": return accounts;
+      case "sales": return sales;
+      case "purchases": return purchases;
+      case "sale_returns": return saleReturns;
+      case "purchase_returns": return purchaseReturns;
+      case "products": return products;
+      case "customers": return customers;
+      case "suppliers": return suppliers;
+      case "vouchers": return vouchers;
+      case "treasury": return treasury;
+      case "journal_entries": return journalEntries;
+      case "checks": return checks;
+      default: return [];
+    }
+  }
+  function rejRowLabel(table, id) {
+    const t = String(table);
+    const list = rejLocalRows(t);
+    const r = (list || []).filter(function (x) { return x && Number(x.id) === Number(id); })[0] || null;
+    const ar = REJ_TABLE_AR[t] || "صف";
+    if (!r) return ar + " رقم " + id;
+    const num = r.invoiceNumber || r.invoiceNo || r.number || r.jrnNo || r.jrn_no || r.code || id;
+    const nm = String(r.nameAr || r.name || r.customerName || "").trim();
+    if (t === "accounts") return ar + " " + (r.code || num) + (nm ? " — " + nm : "");
+    return ar + " " + num + (nm ? " — " + nm : "");
+  }
+  function rejDateText(at) {
+    const d = new Date(Number(at));
+    if (!at || isNaN(d.getTime())) return "";
+    const months = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+      "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+    let h = d.getHours();
+    const suffix = h < 12 ? "ص" : "م";
+    h = h % 12; if (h === 0) h = 12;
+    const m = String(d.getMinutes()).padStart(2, "0");
+    return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear() + " — " + h + ":" + m + " " + suffix;
+  }
+  /* 🧱 بناء 496: صياغة عربية سليمة للعدد: «صف واحد»، «صفّين»، «3 صفوف»، «14 صف». */
+  function rejBarText(n) {
+    if (n === 1) return "⚠️ فيه صف واحد محتاج إصلاح — اضغط للتفاصيل";
+    if (n === 2) return "⚠️ فيه صفّين محتاجين إصلاح — اضغط للتفاصيل";
+    if (n > 2 && n <= 10) return "⚠️ فيه " + n + " صفوف محتاجين إصلاح — اضغط للتفاصيل";
+    return "⚠️ فيه " + n + " صف محتاج إصلاح — اضغط للتفاصيل";
+  }
+  let rejPrunedOrgs = {};
   function rejectedRowsList() {
     try {
       const R = window.MIZAN_SYNC_REJECT;
-      const l = (R && typeof R.list === "function") ? R.list() : [];
+      if (!R) return [];
+      const org = (typeof DATA !== "undefined" && DATA.orgId) ? String(DATA.orgId() || "") : "";
+      if (org && !rejPrunedOrgs[org] && typeof R.prune === "function") {
+        rejPrunedOrgs[org] = true;
+        try {
+          const gone = R.prune(org) || [];
+          if (gone.length) {
+            const names = gone.slice(0, 8).map(function (g) { return rejRowLabel(g.table, g.id); }).join("، ");
+            addActivity("صفوف مرفوضة", "اتشال " + gone.length + " علامة رفض قديمة لأن صفوفها اتشالت أو اتصحّحت: " +
+              names + (gone.length > 8 ? " وغيرهم" : "") + " — مافيش صف مستني إصلاح منها.");
+          }
+        } catch (e) { }
+      }
+      const l = (typeof R.listFor === "function") ? R.listFor(org) : (typeof R.list === "function" ? R.list() : []);
       return Array.isArray(l) ? l : [];
     } catch (e) { return []; }
   }
@@ -3809,11 +3878,13 @@
       ov.className = "modal-overlay";
       ov.id = "mRejectedRows";
       ov.hidden = true;
-      ov.innerHTML = "<div class='modal'><h3>⚠️ صفوف مرفوضة مستنية إصلاح</h3>" +
-        "<p style='font-size:12px;line-height:1.9'>الصفوف دي السحابة رفضتها رفضًا دائمًا، فهي محفوظة على الجهاز " +
-        "ولسه ما وصلتش. صلّح سبب الرفض (أو احذف الصف) وبعدها تترفع لوحدها.</p>" +
+      ov.innerHTML = "<div class='modal' style='box-sizing:border-box;padding:18px 20px;max-width:640px;width:92vw'><h3>⚠️ صفوف محتاجة إصلاح</h3>" +
+        "<p style='font-size:12.5px;line-height:1.95;margin:0 0 10px;padding:0 4px;text-align:right;box-sizing:border-box'>" +
+        "الصفوف دي السحابة رفضتها رفضًا دائمًا، فهي محفوظة على الجهاز والباقي اترفع عادي. " +
+        "صلّح سبب الرفض (أو احذف الصف) وبعدها تترفع لوحدها، والشريط يختفي لما القايمة تفضى.</p>" +
         "<div id='rejRowsBody'></div>" +
-        "<div style='margin-top:10px;text-align:left'><button class='btn' type='button' id='btnRejClose'>إغلاق</button></div></div>";
+        "<div style='margin-top:12px;text-align:left'><button type='button' id='btnRejClose' " +
+        "style='background:#2f5d8a;color:#fff;border:0;padding:9px 22px;border-radius:8px;font:700 13px system-ui,Tahoma,sans-serif;cursor:pointer'>إغلاق</button></div></div>";
       document.body.appendChild(ov);
       const b = ov.querySelector("#btnRejClose");
       if (b) b.onclick = function () { hideModal("mRejectedRows"); };
@@ -3826,22 +3897,24 @@
     const list = rejectedRowsList();
     const show = list.length > 0 && inCompanySession() && rejectedRowsVisibleToMe();
     if (!show) { el.hidden = true; return; }
-    el.textContent = "⚠️ فيه " + list.length + " صف مرفوض مستني إصلاح — اضغط للتفاصيل";
+    el.textContent = rejBarText(list.length);
     el.hidden = false;
   }
   function openRejectedRowsModal() {
     const list = rejectedRowsList();
     const box = document.getElementById("rejRowsBody");
     if (!box) return;
-    if (!list.length) box.innerHTML = "<p>مافيش صفوف مرفوضة.</p>";
+    if (!list.length) box.innerHTML = "<p>مافيش صفوف محتاجة إصلاح.</p>";
     else {
+      const cell = "padding:7px 6px;border-bottom:1px solid #eee;text-align:right;vertical-align:top";
       const rows = list.map(function (x) {
-        const d = (x && x.at) ? new Date(Number(x.at)).toLocaleString("ar-EG") : "";
-        return "<tr><td>" + rejEsc(x.table) + "</td><td>" + rejEsc(x.id) + "</td><td>" +
-          rejEsc(x.msg) + "</td><td>" + rejEsc(d) + "</td></tr>";
+        return "<tr><td style='" + cell + "'>" + rejEsc(rejRowLabel(x.table, x.id)) + "</td><td style='" + cell + "'>" +
+          rejEsc(x.msg) + "</td><td style='" + cell + ";white-space:nowrap'>" + rejEsc(rejDateText(x.at)) + "</td></tr>";
       }).join("");
-      box.innerHTML = "<table style='width:100%;font-size:12px;border-collapse:collapse'>" +
-        "<thead><tr><th>الجدول</th><th>رقم الصف</th><th>سبب الرفض</th><th>التاريخ</th></tr></thead>" +
+      box.innerHTML = "<table style='width:100%;font-size:12.5px;border-collapse:collapse'>" +
+        "<thead><tr><th style='padding:6px;text-align:right;border-bottom:2px solid #ddd'>الصف</th>" +
+        "<th style='padding:6px;text-align:right;border-bottom:2px solid #ddd'>سبب الرفض</th>" +
+        "<th style='padding:6px;text-align:right;border-bottom:2px solid #ddd'>التاريخ</th></tr></thead>" +
         "<tbody>" + rows + "</tbody></table>";
     }
     showModal("mRejectedRows");
