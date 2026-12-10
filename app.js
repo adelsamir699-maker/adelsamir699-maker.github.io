@@ -18550,8 +18550,12 @@ id: nextVoucherId(),
     }
     const q = normalizeAr($("#txtTreSearch").value);
     const totals = treasuryAmounts();
+    /* 🗑️ بناء 519: الصندوق المحذوف مايتعرضش كأنه فلوس موجودة. التقارير كلها بتستثنيه،
+       فكان بيبان في الخزينة برصيد ومش في الدفاتر — وده بالظبط «فلوس ظاهرة ومش موجودة».
+       بيتعرض سطر واحد بس بعدّاد وإجمالي، عشان مفيش حاجة تختفي من غير ما تبان. */
     treasury
       .filter((t) => {
+        if (t.deleted) return false;
         if (!q) return true;
         return normalizeAr(t.name).includes(q) || normalizeAr(t.accountNo || "").includes(q);
       })
@@ -18579,6 +18583,17 @@ id: nextVoucherId(),
         amtTd(0, "in") + amtTd(0, "out") + '<td></td>';
       tbody.appendChild(trU);
     }
+    /* 🗑️ بناء 519: عدّاد الصناديق المحذوفة — مفيش حاجة تختفي من غير ما تبان */
+    try {
+      const delBoxes = (treasury || []).filter((t) => t && t.deleted);
+      if (delBoxes.length) {
+        const sum = delBoxes.reduce((m, t) => m + (Number(t.balance) || 0), 0);
+        const trD = document.createElement("tr");
+        trD.innerHTML = '<td hidden></td><td colspan="7" style="color:#888;font-size:12px">🗑️ صناديق محذوفة (' +
+          delBoxes.length + ') — رصيدها المخزّن ' + fmt(sum) + ' ج.م — مش بتتحسب في الخزينة ولا في المركز المالي</td>';
+        tbody.appendChild(trD);
+      }
+    } catch (e) { }
   }
 
   /* ================== 🧾 بناء 190 — تبويب الشيكات (رسم + ربط) ================== */
@@ -28929,18 +28944,7 @@ id: nextVoucherId(),
   function treasuryBoxUnsettled(t) {
     return treasuryBoxGap(t) > 0;
   }
-  /* 🔎 تشخيص مؤقت — هيتشال في البناء اللي بعده */
-  window.mzBoxDiag = function () {
-    return {
-      subOn: treasurySubOn(),
-      cash: bsTreasuryValue("cash"), bank: bsTreasuryValue("bank"), wallet: bsTreasuryValue("wallet"),
-      boxes: (treasury || []).map(function (t) {
-        var a = null; try { a = accForTreasuryAcc(t); } catch (e) { }
-        return { id: t.id, name: t.name, type: t.type, deleted: !!t.deleted, system: !!t.system,
-          stored: Number(t.balance || 0), accCode: a ? String(a.code) : null, accId: a ? a.id : null,
-          accActive: a ? a.isActive !== false : null, ledger: treasuryLedgerOf(t), gap: treasuryBoxGap(t) };
-      })
-    };
+
   };
   function treasuryUnsettledBoxes() {
     const out = [];
