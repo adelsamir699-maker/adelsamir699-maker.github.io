@@ -28929,6 +28929,19 @@ id: nextVoucherId(),
   function treasuryBoxUnsettled(t) {
     return treasuryBoxGap(t) > 0;
   }
+  /* 🔎 تشخيص مؤقت — هيتشال في البناء اللي بعده */
+  window.mzBoxDiag = function () {
+    return {
+      subOn: treasurySubOn(),
+      cash: bsTreasuryValue("cash"), bank: bsTreasuryValue("bank"), wallet: bsTreasuryValue("wallet"),
+      boxes: (treasury || []).map(function (t) {
+        var a = null; try { a = accForTreasuryAcc(t); } catch (e) { }
+        return { id: t.id, name: t.name, type: t.type, deleted: !!t.deleted, system: !!t.system,
+          stored: Number(t.balance || 0), accCode: a ? String(a.code) : null, accId: a ? a.id : null,
+          accActive: a ? a.isActive !== false : null, ledger: treasuryLedgerOf(t), gap: treasuryBoxGap(t) };
+      })
+    };
+  };
   function treasuryUnsettledBoxes() {
     const out = [];
     (treasury || []).forEach(function (t) {
