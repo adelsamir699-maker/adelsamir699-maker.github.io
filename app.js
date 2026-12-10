@@ -28944,8 +28944,6 @@ id: nextVoucherId(),
   function treasuryBoxUnsettled(t) {
     return treasuryBoxGap(t) > 0;
   }
-
-  };
   function treasuryUnsettledBoxes() {
     const out = [];
     (treasury || []).forEach(function (t) {
