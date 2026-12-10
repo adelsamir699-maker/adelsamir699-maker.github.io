@@ -294,6 +294,15 @@
     } catch (x) { }
   }
 
+  /* 🧱 بناء 497: «كود الحساب … مكرر في نفس الشركة» مش عيب صف — ده عيب دليل الحسابات كله.
+     الصف السليم بيتلطّخ «مرفوض» للأبد لمجرد إن فيه كود مكرر في الشركة، والعلامات تتوالد
+     بالمئات على صفوف مالهاش علاقة. دلوقتي الحالة دي بتتسجل مرة واحدة على الدليل،
+     والصفوف تفضل «مستنية» لحد ما الدليل يتصلّح. */
+  function isDupChartReject(e) {
+    if (!e) return false;
+    var msg = String(e.message || e.details || e.hint || "");
+    return /كود الحساب\s+\S+\s+مكرر في نفس الشركة/.test(msg);
+  }
   function isPermanentReject(e) {
     if (!e) return false;
     var code = String(e.code || "");
@@ -2197,6 +2206,11 @@
         if (x.ok) return;
         var err = x.err || (W.lastPushErr && W.lastPushErr[x.n]) || rpcErr;
         if (isStaleEpochReject(err)) { handleStaleEpoch(err); return; }
+        /* 🧱 بناء 497: عيب الدليل مينفعش يعلّم صفوف. الحالة تتسجل مرة واحدة، والصفوف تفضل مستنية. */
+        if (isDupChartReject(err)) {
+          try { if (typeof window.__mzDupChartBlock === "function") window.__mzDupChartBlock(x.n, err); } catch (e2) { }
+          return;
+        }
         /* 🧱 بناء 423: جدول اترفض رفض دائم ⇒ نسجّل سطوره «مرفوضة» وبنوقف إعادة المحاولة
            التلقائية، وبنسيب باقي الجداول ترفع عادي. */
         if (isPermanentReject(err)) {
@@ -3147,7 +3161,8 @@
       prune: syncRejectPrune,
       clear: syncRejectClear,
       clearAll: syncRejectClearAll,
-      isPermanent: isPermanentReject
+      isPermanent: isPermanentReject,
+      isDupChart: isDupChartReject
     };
   } catch (e) { }
 })();

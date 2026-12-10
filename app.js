@@ -3834,6 +3834,27 @@
     if (n > 2 && n <= 10) return "⚠️ فيه " + n + " صفوف محتاجين إصلاح — اضغط للتفاصيل";
     return "⚠️ فيه " + n + " صف محتاج إصلاح — اضغط للتفاصيل";
   }
+  /* 🧱 بناء 497: عيب الدليل (كود مكرر في الشركة) حالة واحدة على الدليل — مش علامات على صفوف.
+     أي كود مكرر في الشركة بيوقف كل رفعة حسابات، فالصفوف تفضل «مستنية» والرسالة تفضل على الدليل. */
+  function dupChartCodes() {
+    const seen = {}, dups = [];
+    (accounts || []).forEach(function (a) {
+      const c = String((a && a.code) || "").trim();
+      if (!c) return;
+      seen[c] = (seen[c] || 0) + 1;
+      if (seen[c] === 2) dups.push(c);
+    });
+    return dups;
+  }
+  try {
+    window.__mzDupChartBlock = function (table, err) {
+      try {
+        const msg = String((err && (err.message || err.details)) || "");
+        addActivity("الدليل", "رفع الحسابات وقف: الدليل فيه أكواد مكررة — " + msg);
+      } catch (e) { }
+      try { renderRejectedBar(); } catch (e) { }
+    };
+  } catch (e) { }
   let rejPrunedOrgs = {};
   function rejectedRowsList() {
     try {
@@ -3882,6 +3903,13 @@
         "<p style='font-size:12.5px;line-height:1.95;margin:0 0 10px;padding:0 4px;text-align:right;box-sizing:border-box'>" +
         "الصفوف دي السحابة رفضتها رفضًا دائمًا، فهي محفوظة على الجهاز والباقي اترفع عادي. " +
         "صلّح سبب الرفض (أو احذف الصف) وبعدها تترفع لوحدها، والشريط يختفي لما القايمة تفضى.</p>" +
+        (function () {
+          const dups = dupChartCodes();
+          if (!dups.length) return "";
+          return "<p style='font-size:12.5px;line-height:1.95;margin:0 0 10px;padding:8px 10px;background:#fff4e5;border:1px solid #f0c98a;border-radius:8px'>" +
+            "الدليل فيه <b>" + dups.length + "</b> كود مكرر (" + rejEsc(dups.slice(0, 8).join("، ")) + "). " +
+            "الأكواد دي هي اللي بتوقف رفع الحسابات — صلّحها من شجرة الحسابات والصفوف هترتفع لوحدها.</p>";
+        })() +
         "<div id='rejRowsBody'></div>" +
         "<div style='margin-top:12px;text-align:left'><button type='button' id='btnRejClose' " +
         "style='background:#2f5d8a;color:#fff;border:0;padding:9px 22px;border-radius:8px;font:700 13px system-ui,Tahoma,sans-serif;cursor:pointer'>إغلاق</button></div></div>";
@@ -3894,9 +3922,16 @@
   function renderRejectedBar() {
     const el = ensureRejectedBar();
     if (!el) return;
+    if (!(inCompanySession() && rejectedRowsVisibleToMe())) { el.hidden = true; return; }
+    const dups = dupChartCodes();
+    if (dups.length) {
+      el.textContent = "⚠️ الدليل فيه " + dups.length + " كود مكرر (" + dups.slice(0, 5).join("، ") +
+        (dups.length > 5 ? " …" : "") + ") — صلّحها وهيرفع لوحده";
+      el.hidden = false;
+      return;
+    }
     const list = rejectedRowsList();
-    const show = list.length > 0 && inCompanySession() && rejectedRowsVisibleToMe();
-    if (!show) { el.hidden = true; return; }
+    if (!list.length) { el.hidden = true; return; }
     el.textContent = rejBarText(list.length);
     el.hidden = false;
   }
