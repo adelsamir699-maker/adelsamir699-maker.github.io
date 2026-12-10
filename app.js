@@ -3923,7 +3923,7 @@
     const el = ensureRejectedBar();
     if (!el) return;
     if (!(inCompanySession() && rejectedRowsVisibleToMe())) { el.hidden = true; return; }
-    const dups = dupChartCodes();
+    const dups = (accountsCloudReady && accountsCloudOrg && String((DATA.orgId && DATA.orgId()) || "") === accountsCloudOrg) ? dupChartCodes() : [];
     if (dups.length) {
       el.textContent = "⚠️ الدليل فيه " + dups.length + " كود مكرر (" + dups.slice(0, 5).join("، ") +
         (dups.length > 5 ? " …" : "") + ") — صلّحها وهيرفع لوحده";
@@ -34622,6 +34622,10 @@ const pwEye = document.getElementById("btnShowPass");
     return { merged: cloudArr.concat(extras), extras: extras.length };
   }
   let accountsCloudCodes = {};   // 🧱 بناء 312: خريطة الكود -> صاحبها على السحابة، لمنع رفع نسخ قديمة مكررة
+  /* 🧱 بناء 497: الدليل المحلي قبل الدخول (مفتاح noorg) مش دليل الشركة — تنبيه «أكواد مكررة»
+     ما يظهرش قبل ما نشوف دليل الشركة من السحابة، وإلا بيطلع إنذار كاذب في لحظة الدخول. */
+  let accountsCloudReady = false;
+  let accountsCloudOrg = "";
   /* 🛡 الحسابات لوحدها: السحابة هي المصدر. أي صف محلي مش موجود على السحابة
      كان بيرجع يُرفع تاني (حتى بعد حذفه) ⇒ التكرارات رجعت. دلوقتي الصفوف
      المحلية المفقودة بس اللي في طابور الإرسال (i) هي اللي بتترجع، والباقي
@@ -34640,6 +34644,8 @@ const pwEye = document.getElementById("btnShowPass");
       if (c) codes[c] = String(r.id);
     });
     accountsCloudCodes = codes;
+    accountsCloudReady = true;
+    try { accountsCloudOrg = String((DATA.orgId && DATA.orgId()) || ""); } catch (e) { accountsCloudOrg = ""; }
     let pending = [], removed = [];
     try {
       const o = outboxAll();
@@ -34791,6 +34797,7 @@ const pwEye = document.getElementById("btnShowPass");
          بيوقف adoptCloud في نصه من بناء 478 (الحسابات بس هي اللي كانت بتتسحب،
          والباقي ما يتطبّقش، وفحص العدّ ما بيوصلوش). اتظبط جوه البلوك. */
       if (am.extras > 0) changed.push("accounts");
+      try { renderRejectedBar(); } catch (e) { }
     } else {
       A.accountsCloudUnknown = true;
     }
