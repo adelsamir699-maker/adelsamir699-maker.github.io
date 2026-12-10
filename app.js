@@ -16517,6 +16517,10 @@ function saveSettings() {
           try { m.merged = jrnMergeCollisions(m.merged, cloud); } catch (e) { }
           try { m.merged = dedupeJournalRefs(m.merged); } catch (e) { }
         }
+        /* 🧱 بناء 508: السحب الخلفي ده بيكتب الدليل على القرص وفي الذاكرة مباشرة
+           (مش عن طريق accountsCacheSet)، وكان بيرجّع رصيد الحساب المدموج صفر بعد الدمج.
+           بنطبّق القيمة المؤكدة من سجل الدمج هنا قبل الكتابة — في الذاكرة والقرص. */
+        if (t.name === "accounts") { try { applyDupMergeLedgerNow(m.merged); } catch (e) { } }
         t.set(m.merged);
         /* 🧱 بناء 256 (#3): كل صف رجع من السحابة = «وصل» (سواء اترفع من الجهاز ده أو من غيره). */
         syncedAdd(t.name, cloud.map(function (c) { return c && c.id; }).filter(function (x) { return x != null; }));
