@@ -18583,16 +18583,26 @@ id: nextVoucherId(),
         amtTd(0, "in") + amtTd(0, "out") + '<td></td>';
       tbody.appendChild(trU);
     }
-    /* 🗑️ بناء 519: عدّاد الصناديق المحذوفة — مفيش حاجة تختفي من غير ما تبان */
+    /* 🗑️ بناء 521: صندوق محذوف وعليه فلوس — الفلوس دي مش بتظهر في أي سطر، فبتضيع.
+       بنعرضها بسطر باسمها ومبلغها، ومعاها زرار «حوّل رصيده لصندوق» بيفتح التحويل
+       معبّى من الصندوق المحذوف لصندوق حي — الرصيد يتحوّل الأول، وبعدها الحذف يبقى سليم. */
     try {
       const delBoxes = (treasury || []).filter((t) => t && t.deleted);
-      if (delBoxes.length) {
-        const sum = delBoxes.reduce((m, t) => m + (Number(t.balance) || 0), 0);
+      delBoxes.forEach((t) => {
+        const bal = round2(Number(t.balance) || 0);
         const trD = document.createElement("tr");
-        trD.innerHTML = '<td hidden></td><td colspan="7" style="color:#888;font-size:12px">🗑️ صناديق محذوفة (' +
-          delBoxes.length + ') — رصيدها المخزّن ' + fmt(sum) + ' ج.م — مش بتتحسب في الخزينة ولا في المركز المالي</td>';
+        if (Math.abs(bal) < 0.005) {
+          trD.innerHTML = '<td hidden></td><td colspan="7" style="color:#999;font-size:12px">🗑️ صندوق محذوف: ' +
+            esc(t.name || "") + ' — رصيده صفر، مش مؤثر على أي رقم</td>';
+        } else {
+          trD.innerHTML = '<td hidden></td><td style="color:#8a6d3b">🗑️ ' + esc(t.name || "") + '</td>' +
+            '<td style="color:#8a6d3b">محذوف وعليه رصيد</td><td>—</td>' +
+            '<td class="balance-debit">' + fmt(bal) + ' ج.م</td>' +
+            '<td colspan="2" style="color:#8a6d3b;font-size:12px">مش بيتحسب في الخزينة ولا المركز المالي — حوّل رصيده الأول</td>' +
+            '<td><button class="btn" type="button" data-movedel="' + t.id + '">↪️ حوّل رصيده لصندوق</button></td>';
+        }
         tbody.appendChild(trD);
-      }
+      });
     } catch (e) { }
   }
 
@@ -29001,6 +29011,21 @@ id: nextVoucherId(),
     }
     return { ok: true, amount: amt, journal: j };
   }
+  /* ↪️ بناء 521: تحويل رصيد صندوق محذوف لصندوق حي — بيفتح نفس شاشة التحويل معبّاة،
+     فالقيد والحركة بيمشوا من نفس المسار المختبر (سند صرف + سند قبض + ترحيل). */
+  function openTransferFromDeleted(boxId) {
+    const t = (treasury || []).find(function (x) { return x && Number(x.id) === Number(boxId); });
+    if (!t) return;
+    const amt = round2(Number(t.balance) || 0);
+    const live = (treasury || []).filter(function (x) { return x && !x.deleted && Number(x.id) !== Number(t.id); });
+    if (!live.length) { toast("مفيش صندوق حي تحوّل له — أضف صندوق الأول.", "warning"); return; }
+    try { openTransferEntry(); } catch (e) { toast("مش قادر أفتح شاشة التحويل.", "warning"); return; }
+    const fromSel = $("#trAccFrom"), toSel = $("#trAccTo");
+    if (fromSel) { fromSel.value = String(t.id); try { fromSel.dispatchEvent(new Event("change")); } catch (e) { } }
+    if (toSel) { toSel.value = String(live[0].id); try { toSel.dispatchEvent(new Event("change")); } catch (e) { } }
+    if ($("#trAmount")) $("#trAmount").value = amt.toFixed(2);
+    toast("حوّل " + amt.toFixed(2) + " ج.م من الصندوق المحذوف «" + (t.name || "") + "» لصندوق حي، وبعد التحويل الحذف يبقى سليم.", "info");
+  }
   function openTreasurySettleDialog() {
     const rows = treasuryUnsettledBoxes();
     if (!rows.length) { toast("مفيش صناديق برصيد مخزّن بلا قيد — كل رصيد وراه قيد.", "info"); return; }
@@ -33763,6 +33788,11 @@ id: nextVoucherId(),
     if (btnLinkAccs) btnLinkAccs.addEventListener("click", () => openTreasuryLinkDialog());
     const btnSettleTre = $("#btnSettleTreasury");
     if (btnSettleTre) btnSettleTre.addEventListener("click", () => openTreasurySettleDialog());
+    const treTbody = $("#dgvTreasury tbody");
+    if (treTbody) treTbody.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-movedel]");
+      if (b) openTransferFromDeleted(b.getAttribute("data-movedel"));
+    });
     $("#btnVoucherIn").addEventListener("click", () => openVoucher("in"));
     $("#btnVoucherOut").addEventListener("click", () => openVoucher("out"));
     $("#txtTreSearch").addEventListener("input", renderTreasury);
