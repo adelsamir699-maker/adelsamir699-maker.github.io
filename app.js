@@ -28933,13 +28933,19 @@ id: nextVoucherId(),
     const k = String(kind || "cash");
     return (k === "bank" || k === "instapay") ? "bank" : k;
   }
-  /* الفرق اللي في الصندوق ومش في دليله: رصيد مخزّن أكبر من رصيد الحساب ⇒ فلوس ظاهرة
-     على الشاشة ومش موجودة في الدفاتر. الموجب بس هو اللي بيتعرض (لو الدليل أكبر،
-     الفلوس محسوبة خلاص في سطر الصناديق ومفيش داعي لسطر تاني). */
+  /* 🧾 الصندوق «بلا قيد» = رصيده المخزّن مش صفر، ومفيش له قيد تسوية TACC، ودليله صفر.
+     ده اللي بيعمل فلوس على الشاشة ومش في الدفاتر. أي فرق تاني بين الرصيد المخزّن والدليل
+     (صندوق له قيد أصلًا) بيتعرض في تقرير المراجعة بتاع بناء 514 — والخانة المخزّنة مش مصدر،
+     فمايصحّش نطلّع منها سطر فلوس جديدة في المركز المالي. */
   function treasuryBoxGap(t) {
     if (!t || t.deleted) return 0;
-    const gap = bsRound(Number(t.balance || 0) - treasuryLedgerOf(t));
-    return gap > 0.005 ? gap : 0;
+    const stored = bsRound(Number(t.balance || 0));
+    if (!stored) return 0;
+    const hasTacc = (journalEntries || []).some(function (j) {
+      return j && String(j.refId || "") === "TACC:" + t.id;
+    });
+    if (hasTacc) return 0;
+    return treasuryLedgerOf(t) === 0 ? stored : 0;
   }
   function treasuryBoxUnsettled(t) {
     return treasuryBoxGap(t) > 0;
