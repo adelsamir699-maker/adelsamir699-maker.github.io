@@ -34670,24 +34670,32 @@ const pwEye = document.getElementById("btnShowPass");
           "تحذير: تعديل الحساب " + lc + " اتلغى لأن الكود مستخدم لحساب تاني على السحابة — السحابة هي المصدر.");
       }
     });
+    const keptDup = [];
     localArr.forEach(function (r) {
       if (!r || r.id == null || seen[String(r.id)]) return;
       const id = Number(r.id);
       const code = String(r.code || "").trim();
       const duplicate = !!(code && codes[code] && codes[code] !== String(id));
-      if (pendingSet.has(id) && !removedSet.has(id) && !duplicate) extras.push(r);
-      else {
-        dropped.push(r);
-        droppedIds.push(id);
-        if (duplicate && pendingSet.has(id)) {
-          warnAccountOnce("dupstale:" + code + ":" + id,
-            "تحذير: حساب قديم بالكود " + code + " اتشال من طابور الرفع عشان الكود موجود على السحابة — ما اتنشأش تكرار.");
+      /* 🛑 بناء 499 (وقفة أمان): الصف المكرر ما بيتشالش من الجهاز خلاص.
+         إسقاطه كان بيضيّع رصيده الافتتاحي وقيوده نهائياً، لأن الرصيد ده موجود على
+         الجهاز بس (السحابة رافضاه كتكرار) ومش بيرجع بالسحب. الصف يفضل في الدليل
+         برصيده، ويتشال من طابور الرفع بس عشان ما يفضلش يحاول ويرجع مرفوض للأبد.
+         التحذير يظهر ويسمّي الكود، وصفوف الدليل ما بتتعلمش مرفوضة (بناء 497). */
+      if (duplicate) {
+        extras.push(r);
+        keptDup.push(id);
+        if (pendingSet.has(id)) {
+          warnAccountOnce("dupkeep:" + code + ":" + id,
+            "تحذير: حساب محلي بالكود " + code + " مكرر مع حساب على السحابة — سايبه على الجهاز برصيده لحد ما يتصلّح الدمج.");
         }
+        return;
       }
+      if (pendingSet.has(id) && !removedSet.has(id)) extras.push(r);
+      else { dropped.push(r); droppedIds.push(id); }
     });
-    if (purge.length || droppedIds.length) {
+    if (purge.length || droppedIds.length || keptDup.length) {
       const nextPending = new Set(pendingSet), nextRemoved = new Set(removedSet);
-      purge.concat(droppedIds).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
+      purge.concat(droppedIds).concat(keptDup).forEach(function (id) { nextPending.delete(id); nextRemoved.delete(id); });
       try { outboxSave("accounts", nextPending, nextRemoved); } catch (e) { }
     }
     if (dropped.length) {
