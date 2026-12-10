@@ -89,7 +89,38 @@
       }
     } catch (e) { }
   }
+  /* 🧱 بناء 505: أي كتابة لدليل الحسابات بتمر على السجل — القيمة المؤكدة للدمج بتتطبق
+     على الصف الباقي في كل كتابة، فأي مصدر (سحب قديم، بث فوري، حفظ متأخر) ما يقدرش
+     يرجّع الرصيد المدموج لصفر. بيسكت خالص بعد ما السحابة تطابق القيمة (settled). */
+  function dupMergeApplyToJson(json) {
+    try {
+      const led = dupMergeLedgerLoad();
+      const keys = Object.keys(led);
+      if (!keys.length || !json) return json;
+      const arr = JSON.parse(json);
+      if (!Array.isArray(arr)) return json;
+      if (!applyDupMergeLedgerNow(arr)) return json;
+      return JSON.stringify(arr);
+    } catch (e) { return json; }
+  }
+  function applyDupMergeLedgerNow(arr) {
+    if (!Array.isArray(arr)) return 0;
+    let n = 0;
+    try {
+      const led = dupMergeLedgerLoad();
+      Object.keys(led).forEach(function (k) {
+        const e = led[k];
+        if (!e || e.confirmed == null || e.state === "settled") return;
+        const row = arr.filter(function (r) { return r && Number(r.id) === Number(e.survivor); })[0];
+        if (row && Number(row.openingBalance || 0) !== Number(e.confirmed)) {
+          row.openingBalance = Number(e.confirmed); n++;
+        }
+      });
+    } catch (e) { }
+    return n;
+  }
   function accountsCacheSet(json) {
+    try { json = dupMergeApplyToJson(json); } catch (e) { }
     try {
       localStorage.setItem(accountsKey(), json);
       localStorage.setItem(LS_ACCOUNTS_ORG, accountsOrgTag());
@@ -34976,6 +35007,7 @@ const pwEye = document.getElementById("btnShowPass");
     ensureDefaultTreasuries();
     step("journal_entries", S.journalEntries, journalEntries, function (v) { journalEntries = v; });
     try { if (applyDupAccountRedirect()) changed.push("journal_entries"); } catch (e) { }
+    try { if (applyDupMergeLedgerNow(accounts)) { changed.push("accounts"); try { accountsCacheSet(JSON.stringify(accounts)); } catch (e2) { } try { if (typeof renderAccounts === "function") renderAccounts(); } catch (e3) { } } } catch (e) { }
     // 🧱 بناء 186: بعد دمج السندات/القيود من السحابة، نحدّث «أرضية» الأرقام
     if (typeof idFloorsLoad === "function") idFloorsLoad();
     // 🧾 بناء 201: نقرأ أرضيات الأرقام المشتركة بين الأجهزة (organizations.settings) — max فقط
