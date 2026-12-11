@@ -33149,6 +33149,7 @@ id: nextVoucherId(),
        قبل نزول سجل السيارات/الرحلات فيفضل شايف المخزن العمومي). */
     try { vanRepInvalidate(); } catch (e) { }
     applyFeatureGating();
+    try { refInstallUi(); } catch (e) { }   // 🧾 بناء 526: شاشة المحاسبين في لوحة المالك
     // 🧭 بناء 212: تاب واحد بس يقود نداءات المتابعة (اشتراك/حضور/لوحة المالك)
     netLeaderInit();
     // 🛡 إيقاع الشفاء المتكيف (L2): آخر تفاعل بيحدد إذا كانت المصالحة كل ٣٠ ثانية ولا كل ١٠ دقايق
@@ -37957,6 +37958,192 @@ const pwEye = document.getElementById("btnShowPass");
       '<span style="color:#b45309">(الجدول والتواريخ شغالين عادة — التقصير بيكون في أسعار الكروت السحابية بس.)</span>';
     const b = $("#btnSubsRecheck");
     if (b) b.addEventListener("click", () => { toggleAdminSubs(); toggleAdminSubs(); });
+  }
+  /* 🧾 بناء 526: برنامج عمولة المحاسبين — شاشة للمالك بس.
+     القاعدة (قرار عادل 11/12): 20% على المبلغ المدفوع فعلًا.
+       • اشتراك الويب: استحقاق 20% موزّع على شهور الاشتراك (بيزيد كل شهر).
+       • النسخة المكتبية: 20% مرة واحدة على سعر البيع المسجّل (سنوي/مدى الحياة).
+     مفيش أي دفع تلقائي: عادل بيسجل الدفعة بإيده، والشاشة بتخصمها من المستحق. */
+  function refInstallUi() {
+    try {
+      const anchor = document.getElementById("btnAdminSubs");
+      if (anchor && !document.getElementById("btnAdminRefs")) {
+        const b = document.createElement("button");
+        b.id = "btnAdminRefs";
+        b.type = "button";
+        b.className = "btn orange";
+        b.textContent = "🧾 المحاسبون (العمولة)";
+        anchor.parentNode.insertBefore(b, anchor.nextSibling);
+        b.addEventListener("click", function () { toggleAdminRefs(); });
+      }
+      const box = document.getElementById("adminSubs");
+      if (box && !document.getElementById("adminRefs")) {
+        const d = document.createElement("div");
+        d.id = "adminRefs";
+        d.className = box.className;
+        d.hidden = true;
+        box.parentNode.insertBefore(d, box.nextSibling);
+      }
+    } catch (e) { }
+  }
+  function refNum(n) {
+    const v = Number(n) || 0;
+    return v.toLocaleString("en", { maximumFractionDigits: 2 });
+  }
+  function toggleAdminRefs() {
+    const box = document.getElementById("adminRefs");
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '<p class="login-sub">جارٍ التحميل من السحابة...</p>';
+    Promise.all([
+      DATA.refReport ? DATA.refReport() : Promise.reject(new Error("الشاشة مش مرفوعة")),
+      DATA.refOrgs ? DATA.refOrgs().catch(function () { return []; }) : Promise.resolve([]),
+      DATA.adminOrgs ? DATA.adminOrgs().catch(function () { return []; }) : Promise.resolve([])
+    ]).then(function (res) {
+      const rows = res[0] || [], refOrgs = res[1] || [], orgs = res[2] || [];
+      const today = new Date().toISOString().slice(0, 10);
+      let h = '<div class="panel-title">🧾 المحاسبون — العمولة 20% على المبلغ المدفوع فعلًا</div>' +
+        '<p class="login-sub">اشتراك الويب: 20% بتستحق شهر بشهر على مدار الاشتراك. النسخة المكتبية: 20% مرة واحدة على سعر البيع. ' +
+        'الأرقام للعرض بس — مفيش أي دفع تلقائي، والدفعة بتتسجل بإيدك تحت.</p>';
+      if (!rows.length) {
+        h += '<p class="login-sub">مافيش محاسبين مسجلين لسه — أضف أول كود من الفورم تحت.</p>';
+      } else {
+        h += '<div class="tbl-wrap"><table class="data-table"><thead><tr>' +
+          '<th>الكود</th><th>الاسم</th><th>شركات ويب</th><th>عمولة الويب</th><th>مبيعات المكتبي</th>' +
+          '<th>عمولة المكتبي</th><th>إجمالي مستحق</th><th>مدفوع</th><th>متبقي</th><th>دفعة</th>' +
+          '</tr></thead><tbody>';
+        rows.forEach(function (r) {
+          h += '<tr data-ref="' + esc(r.code) + '">' +
+            '<td><b>' + esc(r.code) + '</b>' + (r.active === false ? ' <span class="badge-no">موقوف</span>' : "") + '</td>' +
+            '<td>' + esc(r.name || "—") + '</td>' +
+            '<td>' + refNum(r.web_companies) + '</td>' +
+            '<td>' + refNum(r.web_commission) + '</td>' +
+            '<td>' + refNum(r.desktop_sales) + '</td>' +
+            '<td>' + refNum(r.desktop_commission) + '</td>' +
+            '<td><b>' + refNum(r.total_due) + '</b></td>' +
+            '<td>' + refNum(r.paid) + '</td>' +
+            '<td><b>' + refNum(r.remaining) + '</b></td>' +
+            '<td><button class="btn small green ref-pay" type="button">💵 تسجيل دفعة</button></td>' +
+            '</tr>';
+        });
+        h += '</tbody></table></div>';
+      }
+      h += '<div class="kpi-row" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:14px">' +
+        '<div class="sett-box" style="flex:1;min-width:260px">' +
+          '<div class="panel-title">➕ إضافة / تعديل كود</div>' +
+          '<div style="display:grid;gap:8px">' +
+            '<input id="refCode" class="inp" placeholder="كود المحاسب (مثال: AHMED10)">' +
+            '<input id="refName" class="inp" placeholder="اسم المحاسب">' +
+            '<input id="refPhone" class="inp" placeholder="التليفون (اختياري)">' +
+            '<label class="login-sub"><input id="refActive" type="checkbox" checked> نشط</label>' +
+            '<button id="refSaveBtn" class="btn small green" type="button">💾 حفظ الكود</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="sett-box" style="flex:1;min-width:260px">' +
+          '<div class="panel-title">🔗 ربط كود بشركة</div>' +
+          '<div style="display:grid;gap:8px">' +
+            '<select id="refOrgSel" class="inp">' + orgs.map(function (o) {
+              return '<option value="' + esc(o.org_id) + '">' + esc(o.org_name || o.org_id) + '</option>';
+            }).join("") + '</select>' +
+            '<input id="refOrgCode" class="inp" placeholder="كود المحاسب (سيبه فاضي لفكّ الربط)">' +
+            '<button id="refOrgBtn" class="btn small green" type="button">💾 ربط</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="sett-box" style="flex:1;min-width:260px">' +
+          '<div class="panel-title">💻 تسجيل بيع نسخة مكتبية</div>' +
+          '<div style="display:grid;gap:8px">' +
+            '<select id="refSaleOrg" class="inp">' + orgs.map(function (o) {
+              return '<option value="' + esc(o.org_id) + '">' + esc(o.org_name || o.org_id) + '</option>';
+            }).join("") + '</select>' +
+            '<select id="refSaleKind" class="inp"><option value="annual">سنوي</option><option value="lifetime">مدى الحياة</option></select>' +
+            '<input id="refSaleAmount" class="inp" placeholder="المبلغ المدفوع فعلًا">' +
+            '<input id="refSaleDate" class="inp" type="date" value="' + today + '">' +
+            '<input id="refSaleNote" class="inp" placeholder="ملاحظة (اختياري)">' +
+            '<button id="refSaleBtn" class="btn small green" type="button">💾 تسجيل البيع</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+      if (refOrgs.length) {
+        h += '<div class="tbl-wrap" style="margin-top:14px"><table class="data-table"><thead><tr>' +
+          '<th>الشركة</th><th>الكود</th><th>الخطة</th><th>سعر الاشتراك</th><th>شهور عدّت</th>' +
+          '<th>عمولة الويب</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>';
+        refOrgs.forEach(function (o) {
+          h += '<tr data-reforg="' + esc(o.org_id) + '">' +
+            '<td>' + esc(o.org_name || "—") + '</td>' +
+            '<td>' + esc(o.ref_code || "—") + '</td>' +
+            '<td>' + esc(o.plan || "—") + '</td>' +
+            '<td>' + refNum(o.sub_price) + '</td>' +
+            '<td>' + refNum(o.months_done) + ' / ' + refNum(o.total_months) + '</td>' +
+            '<td>' + refNum(o.commission) + '</td>' +
+            '<td>' + (o.voided ? '<span class="badge-no">ملغي</span>' : '<span class="badge-ok">مستحق</span>') + '</td>' +
+            '<td><button class="btn small ref-void" type="button">' + (o.voided ? "↩️ إرجاع" : "🚫 إلغاء (مرتجع)") + '</button></td>' +
+            '</tr>';
+        });
+        h += '</tbody></table></div>';
+      }
+      box.innerHTML = h;
+      const code = document.getElementById("refCode");
+      const saveBtn = document.getElementById("refSaveBtn");
+      if (saveBtn) saveBtn.addEventListener("click", function () {
+        const c = (code.value || "").trim();
+        if (!c) { toast("اكتب كود المحاسب", "error"); return; }
+        saveBtn.disabled = true;
+        DATA.refSave(c, (document.getElementById("refName").value || ""), (document.getElementById("refPhone").value || ""),
+          !!document.getElementById("refActive").checked)
+          .then(function () { toast("اتحفظ الكود " + c.toUpperCase(), "ok"); toggleAdminRefs(); toggleAdminRefs(); })
+          .catch(function (e) { saveBtn.disabled = false; toast("خطأ: " + ((e && e.message) || e), "error"); });
+      });
+      const orgBtn = document.getElementById("refOrgBtn");
+      if (orgBtn) orgBtn.addEventListener("click", function () {
+        const oid = document.getElementById("refOrgSel").value;
+        const c = (document.getElementById("refOrgCode").value || "").trim();
+        orgBtn.disabled = true;
+        DATA.refSetOrg(oid, c || null)
+          .then(function () { toast(c ? ("اتربط الكود " + c.toUpperCase()) : "اتفكّ الربط", "ok"); toggleAdminRefs(); toggleAdminRefs(); })
+          .catch(function (e) { orgBtn.disabled = false; toast("خطأ: " + ((e && e.message) || e), "error"); });
+      });
+      const saleBtn = document.getElementById("refSaleBtn");
+      if (saleBtn) saleBtn.addEventListener("click", function () {
+        const oid = document.getElementById("refSaleOrg").value;
+        const kind = document.getElementById("refSaleKind").value;
+        const amount = Number(document.getElementById("refSaleAmount").value) || 0;
+        if (!amount) { toast("اكتب المبلغ المدفوع", "error"); return; }
+        saleBtn.disabled = true;
+        DATA.refDesktopSale(oid, null, kind, amount, document.getElementById("refSaleDate").value || null,
+          document.getElementById("refSaleNote").value || "")
+          .then(function () { toast("اتسجل بيع النسخة المكتبية", "ok"); toggleAdminRefs(); toggleAdminRefs(); })
+          .catch(function (e) { saleBtn.disabled = false; toast("خطأ: " + ((e && e.message) || e), "error"); });
+      });
+      box.querySelectorAll("tr[data-ref]").forEach(function (tr) {
+        const b = tr.querySelector(".ref-pay");
+        if (!b) return;
+        b.addEventListener("click", function () {
+          const c = tr.getAttribute("data-ref");
+          const v = prompt("مبلغ الدفعة للمحاسب " + c + "؟");
+          if (v === null) return;
+          const amount = Number(v) || 0;
+          if (!amount) { toast("مبلغ غير صالح", "error"); return; }
+          DATA.refPay(c, amount, null, "")
+            .then(function () { toast("اتسجلت دفعة " + amount, "ok"); toggleAdminRefs(); toggleAdminRefs(); })
+            .catch(function (e) { toast("خطأ: " + ((e && e.message) || e), "error"); });
+        });
+      });
+      box.querySelectorAll("tr[data-reforg]").forEach(function (tr) {
+        const b = tr.querySelector(".ref-void");
+        if (!b) return;
+        b.addEventListener("click", function () {
+          const oid = tr.getAttribute("data-reforg");
+          const isVoid = b.textContent.indexOf("إرجاع") >= 0;
+          if (!confirm(isVoid ? "إرجاع استحقاق الشركة دي؟" : "إلغاء استحقاق الشركة دي (مرتجع)؟")) return;
+          DATA.refVoidOrg(oid, !isVoid)
+            .then(function () { toast("تم", "ok"); toggleAdminRefs(); toggleAdminRefs(); })
+            .catch(function (e) { toast("خطأ: " + ((e && e.message) || e), "error"); });
+        });
+      });
+    }).catch(function (e) {
+      box.innerHTML = '<p class="login-msg err">تعذّر التحميل: ' + esc((e && e.message) || e) + '</p>';
+    });
   }
   function toggleAdminSubs() {
     const box = $("#adminSubs");

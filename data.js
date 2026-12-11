@@ -889,6 +889,35 @@
       return true;
     });
   }
+
+  // ---- 🧾 برنامج عمولة المحاسبين (بناء 526) ----
+  function refReport() {
+    return sb.rpc("mizan_ref_report").then(function (r) { if (r.error) throw r.error; return r.data || []; });
+  }
+  function refOrgs() {
+    return sb.rpc("mizan_ref_orgs").then(function (r) { if (r.error) throw r.error; return r.data || []; });
+  }
+  function refSave(code, name, phone, active) {
+    return sb.rpc("mizan_ref_save", { p_code: code, p_name: name || null, p_phone: phone || null, p_active: active !== false })
+      .then(function (r) { if (r.error) throw r.error; return true; });
+  }
+  function refSetOrg(orgId, code) {
+    return sb.rpc("mizan_ref_set_org", { p_org: orgId, p_code: code || null })
+      .then(function (r) { if (r.error) throw r.error; return true; });
+  }
+  function refVoidOrg(orgId, v) {
+    return sb.rpc("mizan_ref_void_org", { p_org: orgId, p_void: v === true })
+      .then(function (r) { if (r.error) throw r.error; return true; });
+  }
+  function refDesktopSale(orgId, code, kind, amount, soldOn, note) {
+    return sb.rpc("mizan_ref_desktop_sale", { p_org: orgId || null, p_code: code || null, p_kind: kind || "annual",
+      p_amount: Number(amount) || 0, p_sold_on: soldOn || null, p_note: note || null })
+      .then(function (r) { if (r.error) throw r.error; return r.data; });
+  }
+  function refPay(code, amount, paidOn, note) {
+    return sb.rpc("mizan_ref_pay", { p_code: code, p_amount: Number(amount) || 0, p_paid_on: paidOn || null, p_note: note || null })
+      .then(function (r) { if (r.error) throw r.error; return r.data; });
+  }
   // هل الميزة مفعلة للشركة الحالية؟
    function featureEnabled(key) {
       if (!access) return true;
@@ -1454,6 +1483,13 @@ function changeMyPassword(oldPass, newPass) {
     requestDesktopFlag: requestDesktopFlag,
     adminDesktopList: adminDesktopList,
     adminSetDesktop: adminSetDesktop,
+    refReport: refReport,
+    refOrgs: refOrgs,
+    refSave: refSave,
+    refSetOrg: refSetOrg,
+    refVoidOrg: refVoidOrg,
+    refDesktopSale: refDesktopSale,
+    refPay: refPay,
       featureEnabled: featureEnabled,
       featureFlag: featureFlag,
     logCreatedAccount: logCreatedAccount,
