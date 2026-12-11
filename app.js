@@ -1847,6 +1847,7 @@
     box.hidden = false;
     if (kind === "sub") {
       $("#statusInfoBody").innerHTML = '<div class="status-note">جارٍ التحقق من السحابة…</div>';
+      try { if (window.DATA && DATA.requestDesktopFlag) DATA.requestDesktopFlag().then(paintSubStatus, function () { }); } catch (e) { }
       checkPlanNow(true).then(paintSubStatus).catch(paintSubStatus);
     } else {
       paintNetStatus();
@@ -36366,9 +36367,15 @@ const pwEye = document.getElementById("btnShowPass");
   const LIC_EXE = LIC_PH ? "MizanPharma.exe" : "Mizan.exe";
   /* 🚪 البوابة: الشركة تشوف النسخة المكتبية بس لو اشتراكها مفتوح ومش منتهي.
      بدون تاريخ نهاية = مدى الحياة. الشركة الموقوفة أو المنتهية مش بتشوف أي حاجة. */
+  function licDesktopOn() {
+    /* 💻 بناء 525: الزرار مش بيكفي إن الاشتراك ساري — لازم عادل يفعّل «النسخة المكتبية» للشركة
+       من لوحة الترخيص (عمود desktop_allowed)٫ أي فشل في قراءة الفلاج = مقفول٫ */
+    try { return !!(window.DATA && DATA.desktopAllowed && DATA.desktopAllowed() === true); } catch (e) { return false; }
+  }
   function licEntitled(acc) {
     if (!acc) return false;
     if (acc.is_superadmin) return true;
+    if (!licDesktopOn()) return false;
     if (!acc.allowed) return false;
     if (!acc.plan_end) return true;
     const end = new Date(String(acc.plan_end).slice(0, 10) + "T00:00:00");
@@ -37971,7 +37978,7 @@ const pwEye = document.getElementById("btnShowPass");
       const orgs = res[1];
       const P = SUB_PLANS();
       if (!orgs || !orgs.length) { lst.innerHTML = '<p class="login-sub">لا توجد شركات بعد.</p>'; return; }
-      let h = '<table class="data-table"><thead><tr><th>الشركة</th><th>الخطة</th><th>من تاريخ (الجديد)</th><th>إلى تاريخ (الجديد)</th><th>السعر المتفق عليه (ج.م)</th><th>المحفوظ حاليًا</th><th>تفعيل / تجديد</th></tr></thead><tbody>';
+      let h = '<table class="data-table"><thead><tr><th>الشركة</th><th>الخطة</th><th>من تاريخ (الجديد)</th><th>إلى تاريخ (الجديد)</th><th>السعر المتفق عليه (ج.م)</th><th>المحفوظ حاليًا</th><th>💻 النسخة المكتبية</th><th>تفعيل / تجديد</th></tr></thead><tbody>';
       orgs.forEach((o) => {
         const oid = o.org_id;
         // 🛡 بند 17: شركة المالك ما ليهاش خانة تاريخ ولا زرار تجديد — سطر ودّي واحد
@@ -37979,6 +37986,7 @@ const pwEye = document.getElementById("btnShowPass");
           h += '<tr data-subs="' + oid + '" data-locked="' + (o.locked ? 1 : 0) + '" data-protected="1" data-srch="' + subsSrchText(o) + '">' +
             '<td><b>' + esc(o.org_name || "بدون اسم") + '</b> <span class="badge-ok">🔒</span></td>' +
             '<td colspan="5"><span class="login-sub">شركة المالك — بلا تاريخ اشتراك ومحمية من أي قفل بالتاريخ، فمافيش حاجة تتجدد هنا.</span></td>' +
+            '<td><span class="badge-ok">💻 مفتوحة (المالك)</span></td>' +
             '<td><span class="badge-ok">🟢 مفتوحة دايمًا</span></td>' +
             '</tr>';
           return;
@@ -38004,6 +38012,7 @@ const pwEye = document.getElementById("btnShowPass");
           '<td><input type="date" class="inp subs-end" value="' + end + '"></td>' +
           '<td><input type="number" min="0" class="inp subs-price" value="' + price + '" style="width:110px;text-align:center"></td>' +
           '<td>' + wasTxt + (o.locked ? ' <span class="badge-no">🔴 مقفلة</span>' : "") + '</td>' +
+          '<td><button class="btn small subs-desk" type="button" data-desk="0">🔒 مقفول</button></td>' +
           '<td><button class="btn small green subs-go" type="button">✅ تفعيل</button></td>' +
           '</tr>';
       });
@@ -38019,9 +38028,12 @@ const pwEye = document.getElementById("btnShowPass");
         tr.querySelector(".subs-start").addEventListener("change", () => subsCalc(tr, false));
         tr.querySelector(".subs-end").addEventListener("change", () => subsPaintAction(tr));
         tr.querySelector(".subs-go").addEventListener("click", () => subsApply(o, tr));
+        const dsk = tr.querySelector(".subs-desk");
+        if (dsk) dsk.addEventListener("click", () => subsToggleDesk(o, tr));
         subsPaintAction(tr);
       });
       subsWireFilter();
+      subsLoadDeskFlags(lst);
       box.scrollIntoView({ behavior: "smooth", block: "start" });
     }).catch((e) => {
       lst.innerHTML = '<p class="login-msg err">تعذّر التحميل: ' + esc(e.message || e) + "</p>";
@@ -38117,6 +38129,40 @@ const pwEye = document.getElementById("btnShowPass");
     if (note) note.textContent = bad
       ? "تاريخ النهاية لازم يكون بعد تاريخ البداية"
       : ("مدّة " + subsDaysBetween(start, end) + " يوم — " + subsStartHint(start, tr.dataset.storedEnd || ""));
+  }
+  // 💻 فلاج «النسخة المكتبية» — بيتظبط من هنا بس (دالة السحابة mizan_admin_set_desktop للمالك فقط)
+  function paintDeskBtn(b, on) {
+    if (!b) return;
+    b.dataset.desk = on ? "1" : "0";
+    b.textContent = on ? "💻 مفتوح" : "🔒 مقفول";
+    b.className = "btn small subs-desk" + (on ? " green" : "");
+  }
+  function subsLoadDeskFlags(lst) {
+    try {
+      if (!DATA.adminDesktopList) return;
+      DATA.adminDesktopList().then((rows) => {
+        const m = {};
+        (rows || []).forEach((r) => { if (r && r.org_id) m[r.org_id] = (r.desktop_allowed === true); });
+        lst.querySelectorAll("tr[data-subs]").forEach((tr) => {
+          const b = tr.querySelector(".subs-desk");
+          if (b) paintDeskBtn(b, m[tr.dataset.subs] === true);
+        });
+      }).catch(() => { });
+    } catch (e) { }
+  }
+  function subsToggleDesk(o, tr) {
+    const b = tr.querySelector(".subs-desk");
+    const next = !(b && b.dataset.desk === "1");
+    const msg = (next ? "تفعيل" : "إيقاف") + " النسخة المكتبية لشركة «" + (o.org_name || "") + "»؟\n\n" +
+      (next ? "الشركة هتشوف زرار تنزيل النسخة المكتبية في لوحة «الاشتراك» عندها."
+            : "الزرار هيختفي من عند الشركة. الأجهزة المتفعلة قبل كده بتفضل شغالة لحد انتهاء ترخيصها.");
+    if (!confirm(msg)) return;
+    if (b) b.disabled = true;
+    DATA.adminSetDesktop(o.org_id, next).then(() => {
+      if (b) { b.disabled = false; paintDeskBtn(b, next); }
+      toast("النسخة المكتبية " + (next ? "اتفتحت" : "اتقفلت") + " لشركة " + (o.org_name || ""), "ok");
+      try { addActivity("ترخيص النسخة المكتبية", (next ? "تفعيل" : "إيقاف") + " النسخة المكتبية لشركة " + (o.org_name || "")); } catch (e) { }
+    }).catch((e) => { if (b) b.disabled = false; toast("خطأ: " + ((e && e.message) || e), "error"); });
   }
   function subsApply(o, tr) {
     // 🛡 بند 17: حصانة أخيرة — حتى لو أي مسار تاني نادى التجديد على شركة المالك
