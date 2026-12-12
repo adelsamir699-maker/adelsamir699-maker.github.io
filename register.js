@@ -86,7 +86,7 @@
         var li = await sb.auth.signInWithPassword({ email: user + "@mizan.app", password: p1 });
         if (li.error) throw li.error;
       }
-      var res = await sb.rpc("mizan_trial_register", {
+      var res = await sb.rpc("mizan_trial_register_logged", {
         p_shop: shop, p_name: name, p_phone: phone, p_username: user, p_token: token() || null
       });
       if (res.error) throw res.error;

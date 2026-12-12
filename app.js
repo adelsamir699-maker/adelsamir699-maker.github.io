@@ -39626,6 +39626,26 @@ const pwEye = document.getElementById("btnShowPass");
     document.body.insertBefore(el, document.body.firstChild);
     return el;
   }
+  function blockingNotice(kind) {
+    if (document.getElementById("mzTrialModal")) return;
+    var title = kind === "cap" ? "خلصت فواتير التجربة" : "انتهت فترة التجربة المجانية";
+    var body = kind === "cap"
+      ? "البيانات كلها محفوظة وتقدر تقراها وتطبعها. الحفظ والإضافة الجديدة بيتوقف لحد ما تشترك."
+      : "البيانات كلها محفوظة وتقدر تقراها وتطبعها. الحفظ والإضافة الجديدة بيتوقف لحد ما تشترك.";
+    var ov = document.createElement("div");
+    ov.id = "mzTrialModal";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(11,43,60,.72);z-index:100000;display:flex;align-items:center;justify-content:center;padding:18px;direction:rtl";
+    ov.innerHTML = '<div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4);font-family:Segoe UI,Tahoma,Arial">' +
+      '<div style="font-size:46px">⏳</div>' +
+      '<h2 style="margin:6px 0 10px;color:#0b2b3c;font-size:21px">' + title + '</h2>' +
+      '<p style="margin:0 0 18px;color:#41525c;font-size:14.5px;line-height:1.8">' + body + '</p>' +
+      '<a href="' + WA + '" target="_blank" rel="noopener" style="display:block;background:#0f9d58;color:#fff;text-decoration:none;padding:13px;border-radius:11px;font-weight:700;font-size:16px;margin-bottom:10px">💬 للاشتراك — واتساب 01002655282</a>' +
+      '<button id="mzTrialModalClose" type="button" style="width:100%;padding:11px;border:1px solid #cfd8de;background:#f5f9fb;color:#12222c;border-radius:11px;font-weight:600;font-size:14px;cursor:pointer;font-family:inherit">متابعة القراءة</button>' +
+      '</div>';
+    document.body.appendChild(ov);
+    document.getElementById("mzTrialModalClose").addEventListener("click", function () { ov.remove(); });
+  }
+
   function paint(html, bg, fg) {
     var el = bar();
     el.style.background = bg; el.style.color = fg;
@@ -39646,7 +39666,8 @@ const pwEye = document.getElementById("btnShowPass");
       var cap = org.features && org.features.invoiceCap ? Number(org.features.invoiceCap) : 0;
       var btn = '<a href="' + WA + '" target="_blank" rel="noopener" style="background:#0b2b3c;color:#fff;text-decoration:none;padding:6px 12px;border-radius:8px">💳 اشترك الآن</a>';
       if (expired) {
-        paint('⏳ <b>انتهت فترة التجربة</b> — البيانات محفوظة والحساب للقراءة فقط. للاستمرار في الحفظ والإضافة اشترك. ' + btn, "#fdecea", "#8a1c14");
+        paint('⏳ <b>انتهت فترة التجربة المجانية</b> — البيانات محفوظة والقراءة شغالة. للاشتراك: ' + btn, "#fdecea", "#8a1c14");
+        blockingNotice("end");
         return;
       }
       paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم' + ' ' + btn, "#fff6e0", "#6b4a00");
@@ -39656,6 +39677,7 @@ const pwEye = document.getElementById("btnShowPass");
           if (left <= 0 && !capNotified) {
             capNotified = true;
             paint('⏳ <b>خلصت فواتير التجربة</b> (' + cap + '). البيانات محفوظة والقراءة شغالة، والحفظ الجديد بيتوقف لحد الاشتراك. ' + btn, "#fdecea", "#8a1c14");
+            blockingNotice("cap");
           } else if (left > 0) {
             paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم · فاضل <b>' + left + '</b> فاتورة في التجربة ' + btn, "#fff6e0", "#6b4a00");
           }
