@@ -25,11 +25,18 @@
   .msg.ok { display:block; background:#e9f7ef; color:#0b6b3a; border:1px solid #bfe6cf; }
   .foot { margin-top:16px; font-size:12px; color:#7a8791; text-align:center; line-height:1.7; }
   .closed { text-align:center; padding:14px 4px; }
+  #verifyRetry[hidden], #formWrap[hidden], #verifyWrap[hidden] { display:none; }
   .closed h2 { color:var(--navy); font-size:18px; margin:6px 0 8px; }
 </style>
 </head>
 <body>
 <div class="card" id="card">
+  <div id="verifyWrap" class="closed" role="status" aria-live="polite">
+    <h1>تسجيل حساب تجريبي</h1>
+    <p id="verifyMsg" class="sub">بنتأكد من رابط التسجيل…</p>
+    <button id="verifyRetry" type="button" hidden>جرّب تاني</button>
+    <noscript>فعّل JavaScript في المتصفح وأعد فتح الرابط.</noscript>
+  </div>
   <div id="formWrap" hidden>
     <h1>تسجيل حساب تجريبي</h1>
     <p class="sub">اكتب بياناتك مرة واحدة، والبرنامج هيفتح على شركتك بشجرة حسابات جاهزة وبصفر أرصدة.</p>
@@ -69,8 +76,21 @@
   </div>
   <div class="foot">ميزان — واتساب: 01002655282</div>
 </div>
-<script src="lib_supabase.js?v=543"></script>
-<script src="supabase.config.js?v=543"></script>
-<script src="register.js?v=543"></script>
+<script>
+  (function () {
+    var box = document.getElementById("verifyWrap");
+    var retry = document.getElementById("verifyRetry");
+    retry.addEventListener("click", function () { location.reload(); });
+    setTimeout(function () {
+      if (!box.hidden && !box.dataset.settled && retry.hidden) {
+        document.getElementById("verifyMsg").textContent = "التحقق من الرابط أخد وقت أطول من المعتاد. تأكد من الإنترنت وجرّب تاني.";
+        retry.hidden = false;
+      }
+    }, 15000);
+  })();
+</script>
+<script defer src="lib_supabase.js?v=543"></script>
+<script defer src="supabase.config.js?v=543"></script>
+<script defer src="register.js?v=543-loading1"></script>
 </body>
 </html>

@@ -9,7 +9,8 @@
 (function () {
   "use strict";
   var CFG = window.MIZAN_CONFIG || {};
-  var sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: false, autoRefreshToken: false } });
+  var sb;
+  var verified = false;
   var RL_KEY = "mizan_trial_rl_v1";
   var MAX_TRIES = 5, WINDOW_MS = 6 * 3600 * 1000;
 
@@ -52,15 +53,30 @@
   }
 
   async function boot() {
-    var info = null;
     try {
+      sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: false, autoRefreshToken: false } });
       var r = await sb.rpc("mizan_trial_public", { p_token: token() || null });
-      info = r && r.data ? r.data : null;
-    } catch (e) { info = null; }
-    var open = !!(info && info.ok);
-    $("formWrap").hidden = !open;
-    $("closedWrap").hidden = open;
-    if (!open) return;
+      if (!r || r.error || !r.data || typeof r.data.ok !== "boolean") throw new Error();
+      if (r.data.ok !== true) {
+        if (r.data.reason === "token") {
+          $("verifyMsg").textContent = "رابط التسجيل ده مش صالح. اطلب الرابط الجديد من إدارة ميزان.";
+          $("verifyRetry").hidden = true;
+          $("verifyWrap").dataset.settled = "yes";
+          return;
+        }
+        if (r.data.reason !== "closed") throw new Error();
+        $("closedWrap").hidden = false;
+        $("verifyWrap").hidden = true;
+        return;
+      }
+      verified = true;
+      $("formWrap").hidden = false;
+      $("verifyWrap").hidden = true;
+    } catch (e) {
+      $("verifyMsg").textContent = "ماقدرناش نتحقق من رابط التسجيل دلوقتي. تأكد من الإنترنت وجرّب تاني.";
+      $("verifyRetry").hidden = false;
+      return;
+    }
     var s = rateState();
     if (s.n >= MAX_TRIES) {
       $("btnReg").disabled = true;
@@ -70,6 +86,7 @@
 
   async function submit(ev) {
     ev.preventDefault();
+    if (!verified) return;
     var shop = ($("rShop").value || "").trim();
     var name = ($("rName").value || "").trim();
     var phone = normPhone($("rPhone").value);
