@@ -1,0 +1,111 @@
+/* ============================================================================
+   تسجيل حساب تجريبي — صفحة عامة (فرع feature/trial-registration)
+   - تقرأ التوكن من ?t= وتتأكد إن التسجيل مفتوح عبر mizan_trial_public.
+   - تنشئ حساب الدخول (auth) ثم تنادي mizan_trial_register اللي بتبني الشركة
+     بشجرة حسابات بصفر أرصدة وبتسجّل بيانات العميل جوه الشركة.
+   - مفيش أي رقم عن مدة التجربة في الصفحة (قاعدة التسويق).
+   - حد محاولات لكل جهاز لمنع السبام، مع تفرد الرقم على السيرفر.
+   ========================================================================== */
+(function () {
+  "use strict";
+  var CFG = window.MIZAN_CONFIG || {};
+  var sb = window.supabase.createClient(CFG.url, CFG.anon);
+  var RL_KEY = "mizan_trial_rl_v1";
+  var MAX_TRIES = 5, WINDOW_MS = 6 * 3600 * 1000;
+
+  function $(id) { return document.getElementById(id); }
+  function token() {
+    try { return new URLSearchParams(location.search).get("t") || ""; } catch (e) { return ""; }
+  }
+  function show(kind, text) {
+    var m = $("regMsg");
+    if (!m) return;
+    m.className = "msg " + kind;
+    m.textContent = text;
+  }
+  function rateState() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(RL_KEY) || "null"); } catch (e) { s = null; }
+    if (!s || typeof s.n !== "number" || Date.now() - (s.t || 0) > WINDOW_MS) s = { n: 0, t: Date.now() };
+    return s;
+  }
+  function rateBump() {
+    var s = rateState(); s.n++; s.t = Date.now();
+    try { localStorage.setItem(RL_KEY, JSON.stringify(s)); } catch (e) {}
+  }
+  function arabicErr(msg) {
+    var t = String(msg || "");
+    if (/already registered|already exists|User already/i.test(t)) return "اسم المستخدم محجوز. جرّب اسم تاني.";
+    if (/Password should be|password/i.test(t)) return "كلمة المرور قصيرة أو ضعيفة. اختار ٦ حروف/أرقام على الأقل.";
+    if (/rate limit|too many/i.test(t)) return "محاولات كتير. استنى شوية وجرّب تاني.";
+    return t || "حصل خطأ غير متوقع. جرّب تاني.";
+  }
+
+  async function boot() {
+    var info = null;
+    try {
+      var r = await sb.rpc("mizan_trial_public", { p_token: token() || null });
+      info = r && r.data ? r.data : null;
+    } catch (e) { info = null; }
+    var open = !!(info && info.ok);
+    $("formWrap").hidden = !open;
+    $("closedWrap").hidden = open;
+    if (!open) return;
+    var s = rateState();
+    if (s.n >= MAX_TRIES) {
+      $("btnReg").disabled = true;
+      show("err", "محاولات كتير من الجهاز ده. استنى شوية وجرّب تاني.");
+    }
+  }
+
+  async function submit(ev) {
+    ev.preventDefault();
+    var shop = ($("rShop").value || "").trim();
+    var name = ($("rName").value || "").trim();
+    var phone = ($("rPhone").value || "").replace(/\s/g, "");
+    var user = ($("rUser").value || "").trim().toLowerCase();
+    var p1 = $("rPass").value || "", p2 = $("rPass2").value || "";
+
+    if (shop.length < 2) return show("err", "اكتب اسم المحل أو الشركة.");
+    if (name.length < 2) return show("err", "اكتب اسمك.");
+    if (!/^01[0125][0-9]{8}$/.test(phone)) return show("err", "رقم الموبايل مش صحيح (١١ رقم يبدأ بـ 010/011/012/015).");
+    if (!/^[a-z0-9_]{3,20}$/.test(user)) return show("err", "اسم المستخدم لازم ٣-٢٠ حرف إنجليزي صغير أو رقم أو _.");
+    if (p1.length < 6) return show("err", "كلمة المرور ٦ حروف/أرقام على الأقل.");
+    if (p1 !== p2) return show("err", "كلمتا المرور مش متطابقتين.");
+
+    var s = rateState();
+    if (s.n >= MAX_TRIES) return show("err", "محاولات كتير من الجهاز ده. استنى شوية وجرّب تاني.");
+
+    $("btnReg").disabled = true;
+    show("ok", "بنجهّز حسابك...");
+    rateBump();
+    try {
+      var up = await sb.auth.signUp({ email: user + "@mizan.app", password: p1 });
+      if (up.error) throw up.error;
+      if (!up.data || !up.data.session) {
+        var li = await sb.auth.signInWithPassword({ email: user + "@mizan.app", password: p1 });
+        if (li.error) throw li.error;
+      }
+      var res = await sb.rpc("mizan_trial_register", {
+        p_shop: shop, p_name: name, p_phone: phone, p_username: user, p_token: token() || null
+      });
+      if (res.error) throw res.error;
+      if (!res.data || res.data.ok !== true) throw new Error((res.data && res.data.reason) || "التسجيل لم يكتمل.");
+      show("ok", "تم إنشاء حسابك. بنفتح البرنامج...");
+      location.replace("index.html");
+    } catch (e) {
+      var why = e && (e.message || e.error_description || e.msg) || "unknown";
+      try {
+        await sb.rpc("mizan_trial_log_refusal", { p_phone: phone, p_username: user, p_shop: shop, p_reason: why });
+      } catch (e2) { }
+      show("err", arabicErr(why));
+      $("btnReg").disabled = false;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var f = $("regForm");
+    if (f) f.addEventListener("submit", submit);
+    boot();
+  });
+})();

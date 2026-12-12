@@ -39580,4 +39580,113 @@ const pwEye = document.getElementById("btnShowPass");
     if (document.readyState !== 'loading') setTimeout(wire, 1500);
     else document.addEventListener('DOMContentLoaded', function () { setTimeout(wire, 1500); });
   } catch (e) { }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   بناء 533 — الحسابات التجريبية: مخرج واحد في لوحة المالك يفتح شاشة مستقلة
+   (trials.html) لمالك البرنامج فقط. الشاشة نفسها بتحمي نفسها سحابيًا.
+   ══════════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  function installEntry() {
+    var anchor = document.getElementById("btnAdminSubs");
+    if (!anchor || document.getElementById("btnAdminTrials")) return;
+    var b = document.createElement("button");
+    b.id = "btnAdminTrials";
+    b.type = "button";
+    b.className = "btn orange";
+    b.textContent = "🧪 الحسابات التجريبية";
+    anchor.parentNode.insertBefore(b, anchor.nextSibling);
+    b.addEventListener("click", function () { window.open("trial-preview-uv8vj/trials.html", "_blank"); });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(installEntry, 2000); });
+  else setTimeout(installEntry, 2000);
+})();
+
+/* ══════════════════════════════════════════════════════════════════════════
+   بناء 533 — شريط «حساب تجريبي» جوه البرنامج (فرع feature/trial-registration)
+   بيقرأ سطر الشركة من clientSett ويظهر: الأيام الباقية + زرار اشتراك،
+   ولو التجربة انتهت أو السقف اتخطى يشرح ليه الكتابة وقفت (القراءة شغالة).
+   ══════════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  var WA = "https://wa.me/201002655282";
+  var shown = false, tries = 0, capNotified = false;
+  function dayDiff(endISO) {
+    try {
+      var end = new Date(String(endISO) + "T23:59:59");
+      return Math.ceil((end.getTime() - Date.now()) / 86400000);
+    } catch (e) { return null; }
+  }
+  function bar() {
+    var el = document.getElementById("mzTrialBar");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "mzTrialBar";
+    el.style.cssText = "position:sticky;top:0;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:9px 12px;font:600 13.5px 'Segoe UI',Tahoma,Arial;direction:rtl";
+    document.body.insertBefore(el, document.body.firstChild);
+    return el;
+  }
+  function blockingNotice(kind) {
+    if (document.getElementById("mzTrialModal")) return;
+    var title = kind === "cap" ? "خلصت فواتير التجربة" : "انتهت فترة التجربة المجانية";
+    var body = kind === "cap"
+      ? "البيانات كلها محفوظة وتقدر تقراها وتطبعها. الحفظ والإضافة الجديدة بيتوقف لحد ما تشترك."
+      : "البيانات كلها محفوظة وتقدر تقراها وتطبعها. الحفظ والإضافة الجديدة بيتوقف لحد ما تشترك.";
+    var ov = document.createElement("div");
+    ov.id = "mzTrialModal";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(11,43,60,.72);z-index:100000;display:flex;align-items:center;justify-content:center;padding:18px;direction:rtl";
+    ov.innerHTML = '<div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4);font-family:Segoe UI,Tahoma,Arial">' +
+      '<div style="font-size:46px">⏳</div>' +
+      '<h2 style="margin:6px 0 10px;color:#0b2b3c;font-size:21px">' + title + '</h2>' +
+      '<p style="margin:0 0 18px;color:#41525c;font-size:14.5px;line-height:1.8">' + body + '</p>' +
+      '<a href="' + WA + '" target="_blank" rel="noopener" style="display:block;background:#0f9d58;color:#fff;text-decoration:none;padding:13px;border-radius:11px;font-weight:700;font-size:16px;margin-bottom:10px">💬 للاشتراك — واتساب 01002655282</a>' +
+      '<button id="mzTrialModalClose" type="button" style="width:100%;padding:11px;border:1px solid #cfd8de;background:#f5f9fb;color:#12222c;border-radius:11px;font-weight:600;font-size:14px;cursor:pointer;font-family:inherit">متابعة القراءة</button>' +
+      '</div>';
+    document.body.appendChild(ov);
+    document.getElementById("mzTrialModalClose").addEventListener("click", function () { ov.remove(); });
+  }
+
+  function paint(html, bg, fg) {
+    var el = bar();
+    el.style.background = bg; el.style.color = fg;
+    el.innerHTML = html;
+  }
+  function check() {
+    if (shown) return;
+    if (!(window.DATA && DATA.clientSett && DATA.sesHas && DATA.sesHas())) {
+      if (tries++ < 40) setTimeout(check, 3000);
+      return;
+    }
+    DATA.clientSett().then(function (p) {
+      var org = p && p.org ? p.org : null;
+      if (!org || String(org.plan || "") !== "trial") return;
+      shown = true;
+      var days = dayDiff(org.plan_end);
+      var expired = days !== null && days < 0;
+      var cap = org.features && org.features.invoiceCap ? Number(org.features.invoiceCap) : 0;
+      var btn = '<a href="' + WA + '" target="_blank" rel="noopener" style="background:#0b2b3c;color:#fff;text-decoration:none;padding:6px 12px;border-radius:8px">💳 اشترك الآن</a>';
+      if (expired) {
+        paint('⏳ <b>انتهت فترة التجربة المجانية</b> — البيانات محفوظة والقراءة شغالة. للاشتراك: ' + btn, "#fdecea", "#8a1c14");
+        blockingNotice("end");
+        return;
+      }
+      paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم' + ' ' + btn, "#fff6e0", "#6b4a00");
+      if (cap) {
+        Promise.resolve(window.DATA.countRows ? DATA.countRows("sales") : 0).then(function (n) {
+          var used = Number(n) || 0, left = cap - used;
+          if (left <= 0 && !capNotified) {
+            capNotified = true;
+            paint('⏳ <b>خلصت فواتير التجربة</b> (' + cap + '). البيانات محفوظة والقراءة شغالة، والحفظ الجديد بيتوقف لحد الاشتراك. ' + btn, "#fdecea", "#8a1c14");
+            blockingNotice("cap");
+          } else if (left > 0) {
+            paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم · فاضل <b>' + left + '</b> فاتورة في التجربة ' + btn, "#fff6e0", "#6b4a00");
+          }
+        }).catch(function () { });
+      }
+    }).catch(function () { });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(check, 4000); });
+  else setTimeout(check, 4000);
+})();
+
 })();

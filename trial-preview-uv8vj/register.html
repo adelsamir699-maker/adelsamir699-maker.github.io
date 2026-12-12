@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>تسجيل حساب تجريبي — ميزان</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<style>
+  :root { --navy:#0b2b3c; --navy2:#123c53; --gold:#d4a13a; --ok:#0f9d58; --err:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI",Tahoma,Arial,sans-serif; background:linear-gradient(160deg,var(--navy),var(--navy2)); color:#eaf2f7; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px; }
+  .card { width:100%; max-width:520px; background:#fff; color:#123; border-radius:16px; box-shadow:0 18px 50px rgba(0,0,0,.35); padding:26px 22px; }
+  h1 { margin:0 0 6px; font-size:22px; color:var(--navy); }
+  .sub { margin:0 0 18px; font-size:13px; color:#5b6b76; line-height:1.7; }
+  label { display:block; font-size:13px; font-weight:600; color:#334; margin:12px 0 5px; }
+  input { width:100%; padding:11px 12px; border:1px solid #cfd8de; border-radius:9px; font-size:15px; font-family:inherit; }
+  input:focus { outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(212,161,58,.18); }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  button { width:100%; margin-top:20px; padding:13px; border:0; border-radius:10px; background:var(--gold); color:#20180a; font-size:16px; font-weight:700; cursor:pointer; font-family:inherit; }
+  button:disabled { opacity:.6; cursor:default; }
+  .msg { margin-top:14px; padding:11px 12px; border-radius:9px; font-size:13.5px; line-height:1.6; display:none; }
+  .msg.err { display:block; background:#fdecea; color:var(--err); border:1px solid #f5c6c0; }
+  .msg.ok { display:block; background:#e9f7ef; color:#0b6b3a; border:1px solid #bfe6cf; }
+  .foot { margin-top:16px; font-size:12px; color:#7a8791; text-align:center; line-height:1.7; }
+  .closed { text-align:center; padding:14px 4px; }
+  .closed h2 { color:var(--navy); font-size:18px; margin:6px 0 8px; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div id="formWrap" hidden>
+    <h1>تسجيل حساب تجريبي</h1>
+    <p class="sub">اكتب بياناتك مرة واحدة، والبرنامج هيفتح على شركتك بشجرة حسابات جاهزة وبصفر أرصدة.</p>
+    <form id="regForm" autocomplete="on" novalidate>
+      <label for="rShop">اسم المحل / الشركة</label>
+      <input id="rShop" name="shop" required maxlength="80" autocomplete="organization" />
+      <label for="rName">اسمك</label>
+      <input id="rName" name="name" required maxlength="80" autocomplete="name" />
+      <div class="row">
+        <div>
+          <label for="rPhone">رقم الموبايل</label>
+          <input id="rPhone" name="phone" required inputmode="numeric" maxlength="11" placeholder="01xxxxxxxxx" autocomplete="tel" />
+        </div>
+        <div>
+          <label for="rUser">اسم المستخدم</label>
+          <input id="rUser" name="username" required maxlength="20" placeholder="حروف إنجليزي/أرقام" autocomplete="username" />
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="rPass">كلمة المرور</label>
+          <input id="rPass" name="password" type="password" required minlength="6" autocomplete="new-password" />
+        </div>
+        <div>
+          <label for="rPass2">تأكيد كلمة المرور</label>
+          <input id="rPass2" name="password2" type="password" required minlength="6" autocomplete="new-password" />
+        </div>
+      </div>
+      <button id="btnReg" type="submit">إنشاء الحساب والدخول</button>
+      <div class="msg" id="regMsg"></div>
+    </form>
+  </div>
+  <div id="closedWrap" class="closed" hidden>
+    <div style="font-size:44px">🔒</div>
+    <h2>التسجيل التجريبي مقفول حاليًا</h2>
+    <p class="sub">لو محتاج حساب، كلّم إدارة ميزان وهنبعتلك لينك التسجيل.</p>
+  </div>
+  <div class="foot">ميزان — By Adel Samir — واتس: 01002655282</div>
+</div>
+<script src="lib_supabase.js"></script>
+<script src="supabase.config.js"></script>
+<script src="register.js"></script>
+</body>
+</html>
