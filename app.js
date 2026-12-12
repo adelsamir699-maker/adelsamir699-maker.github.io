@@ -39580,4 +39580,207 @@ const pwEye = document.getElementById("btnShowPass");
     if (document.readyState !== 'loading') setTimeout(wire, 1500);
     else document.addEventListener('DOMContentLoaded', function () { setTimeout(wire, 1500); });
   } catch (e) { }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   بناء 533 — التسجيل التجريبي الذاتي: قسم «🧪 التسجيل التجريبي» في لوحة المالك
+   (فرع feature/trial-registration — بلا نشر حتى موافقة المالك)
+   القسم بيعرض: مفتاح فتح/قفل التسجيل · مدة التجربة بالأيام · سقف الفواتير ·
+   لينك التسجيل القابل للمشاركة (مع نسخ) · وقائمة المسجّلين.
+   كل القراءة/الكتابة عبر دوال السحابة (mizan_trial_*) — مافيش كتابة مباشرة.
+   ══════════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  var BOX_ID = "adminTrials";
+  var BTN_ID = "btnAdminTrials";
+
+  function $(id) { return document.getElementById(id); }
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function rpc(name, args) {
+    try { return window.DATA.client().rpc(name, args || {}); }
+    catch (e) { return Promise.reject(e); }
+  }
+  function note(text, ok) {
+    var n = $("trialNote");
+    if (!n) return;
+    n.style.color = ok ? "#0b6b3a" : "#b3261e";
+    n.textContent = text || "";
+  }
+
+  function installUi() {
+    var anchor = document.getElementById("btnAdminSubs");
+    if (!anchor || document.getElementById(BTN_ID)) return;
+    var b = document.createElement("button");
+    b.id = BTN_ID; b.type = "button"; b.className = "btn orange";
+    b.textContent = "🧪 التسجيل التجريبي";
+    anchor.parentNode.insertBefore(b, anchor.nextSibling);
+    b.addEventListener("click", toggle);
+
+    var subs = document.getElementById("adminSubs");
+    if (subs && !document.getElementById(BOX_ID)) {
+      var d = document.createElement("div");
+      d.id = BOX_ID; d.className = subs.className; d.hidden = true;
+      d.innerHTML =
+        '<div class="panel-title">🧪 التسجيل التجريبي (لينك للعملاء الجدد)</div>' +
+        '<p class="login-sub">لما المفتاح يفتح، أي حد عنده اللينك يقدر يعمل حساب تجريبي بنفسه: ' +
+        'بيكتب اسم المحل واسمه وتليفونه، والبرنامج بيفتح على شركته بشجرة حسابات جاهزة وبصفر أرصدة. ' +
+        'التجربة بتنتهي لوحدها وبعدها الحساب للقراءة فقط والبيانات محفوظة.</p>' +
+        '<div class="sett-box" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end">' +
+        '  <label style="display:flex;gap:8px;align-items:center;font-weight:600">' +
+        '    <input type="checkbox" id="trialEnabled" style="width:18px;height:18px" /> فتح التسجيل الذاتي' +
+        '  </label>' +
+        '  <label>مدة التجربة (أيام)<br /><input type="number" id="trialDays" min="1" max="365" step="1" style="width:110px" /></label>' +
+        '  <label>أقصى عدد فواتير<br /><input type="number" id="trialCap" min="1" max="100000" step="1" style="width:130px" /></label>' +
+        '  <button id="trialSave" class="btn green" type="button">💾 حفظ الإعدادات</button>' +
+        '  <button id="trialRotate" class="btn gray" type="button">🔄 توليد لينك جديد</button>' +
+        '</div>' +
+        '<div class="sett-box">' +
+        '  <label style="font-weight:600">لينك التسجيل</label>' +
+        '  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '    <input type="text" id="trialLink" readonly style="flex:1;min-width:280px;direction:ltr" />' +
+        '    <button id="trialCopy" class="btn blue" type="button">📋 نسخ</button>' +
+        '  </div>' +
+        '  <p class="login-sub" id="trialNote"></p>' +
+        '</div>' +
+        '<div class="sett-box">' +
+        '  <div class="panel-title">📋 المسجّلون في التجربة</div>' +
+        '  <div class="tbl-wrap" id="trialList"></div>' +
+        '</div>';
+      subs.parentNode.insertBefore(d, subs.nextSibling);
+      $("trialSave").addEventListener("click", save);
+      $("trialRotate").addEventListener("click", function () { save(true); });
+      $("trialCopy").addEventListener("click", copyLink);
+    }
+  }
+
+  function linkFor(tok) {
+    var base = location.origin + location.pathname.replace(/[^/]*$/, "");
+    return base + "register.html" + (tok ? "?t=" + encodeURIComponent(tok) : "");
+  }
+
+  function fill(s) {
+    if (!s) return;
+    $("trialEnabled").checked = !!s.enabled;
+    $("trialDays").value = s.days || 14;
+    $("trialCap").value = s.cap || 50;
+    $("trialLink").value = linkFor(s.token);
+  }
+
+  function loadSettings() {
+    return rpc("mizan_trial_settings_get").then(function (r) {
+      if (r && r.error) throw r.error;
+      fill(r && r.data);
+    }).catch(function (e) { note("تعذّر تحميل الإعدادات: " + (e.message || e), false); });
+  }
+
+  function save(rotate) {
+    var en = $("trialEnabled").checked;
+    var days = parseInt($("trialDays").value, 10) || 0;
+    var cap = parseInt($("trialCap").value, 10) || 0;
+    note("بنحفظ...", true);
+    return rpc("mizan_trial_settings_save", { p_enabled: en, p_days: days, p_cap: cap, p_rotate: !!rotate })
+      .then(function (r) {
+        if (r && r.error) throw r.error;
+        fill(r && r.data);
+        note(rotate ? "تم توليد لينك جديد. اللينك القديم بقى مش شغال." : "تم الحفظ.", true);
+        loadSignups();
+      })
+      .catch(function (e) { note("ماحصلش حفظ: " + (e.message || e), false); });
+  }
+
+  function copyLink() {
+    var el = $("trialLink");
+    if (!el) return;
+    el.select();
+    try { document.execCommand("copy"); note("تم نسخ اللينك.", true); }
+    catch (e) { note("انسخ اللينك يدويًا من الخانة.", false); }
+  }
+
+  function act(kind, orgId, name) {
+    if (!orgId) return;
+    if (kind === "extend") {
+      var d = prompt("تمديد تجربة «" + name + "» بكام يوم؟", "7");
+      if (d === null) return;
+      var n = parseInt(d, 10) || 0;
+      if (n < 1) return note("عدد أيام غير صحيح.", false);
+      rpc("mizan_trial_extend", { p_org: orgId, p_days: n })
+        .then(function (r) { if (r && r.error) throw r.error; note("تم التمديد إلى " + (r.data && r.data.plan_end), true); loadSignups(); })
+        .catch(function (e) { note("ماحصلش تمديد: " + (e.message || e), false); });
+      return;
+    }
+    if (kind === "close") {
+      if (!confirm("إغلاق حساب التجربة «" + name + "»؟ الحساب يبقى للقراءة فقط والبيانات محفوظة.")) return;
+      rpc("mizan_trial_close", { p_org: orgId, p_close: true })
+        .then(function (r) { if (r && r.error) throw r.error; note("تم الإغلاق.", true); loadSignups(); })
+        .catch(function (e) { note("ماحصلش إغلاق: " + (e.message || e), false); });
+      return;
+    }
+    if (kind === "paid") {
+      var s1 = prompt("بداية الاشتراك (YYYY-MM-DD)", new Date().toISOString().slice(0, 10));
+      if (s1 === null) return;
+      var s2 = prompt("نهاية الاشتراك (YYYY-MM-DD)", "");
+      if (s2 === null) return;
+      var pr = prompt("سعر الاشتراك", "0");
+      if (pr === null) return;
+      if (!window.DATA || !DATA.adminSetSub) return note("أداة الاشتراك مش متاحة.", false);
+      DATA.adminSetSub(orgId, s1, s2 || null, "مدفوع", Number(pr) || 0, true)
+        .then(function () { note("تم التحويل لاشتراك مدفوع.", true); loadSignups(); })
+        .catch(function (e) { note("ماحصلش تحويل: " + (e.message || e), false); });
+      return;
+    }
+    if (kind === "del") {
+      if (!confirm("حذف حساب التجربة «" + name + "» نهائيًا بكل بياناته؟ لا يمكن التراجع.")) return;
+      if (!window.DATA || !DATA.adminDeleteOrg) return note("أداة الحذف مش متاحة.", false);
+      DATA.adminDeleteOrg(orgId, "full")
+        .then(function () { note("تم حذف حساب التجربة.", true); loadSignups(); })
+        .catch(function (e) { note("ماحصلش حذف: " + (e.message || e), false); });
+      return;
+    }
+  }
+
+  function loadSignups() {
+    var box = $("trialList");
+    if (!box) return;
+    box.innerHTML = '<p class="login-sub">بنحمّل القائمة...</p>';
+    rpc("mizan_trial_signups").then(function (r) {
+      if (r && r.error) throw r.error;
+      var rows = (r && r.data) || [];
+      if (!rows.length) { box.innerHTML = '<p class="login-sub">مفيش حسابات تجربة لحد الآن.</p>'; return; }
+      var h = '<table class="tbl"><thead><tr><th>المحل</th><th>المالك</th><th>التليفون</th><th>المستخدم</th>' +
+              '<th>من</th><th>إلى</th><th>فواتير</th><th>الحالة</th></tr></thead><tbody>';
+      h = h.replace('<th>الحالة</th>', '<th>الحالة</th><th>إجراءات</th>');
+      rows.forEach(function (x) {
+        h += '<tr><td>' + esc(x.shop) + '</td><td>' + esc(x.owner_name) + '</td><td>' + esc(x.phone) +
+             '</td><td>' + esc(x.username) + '</td><td>' + esc(x.plan_start) + '</td><td>' + esc(x.plan_end) +
+             '</td><td>' + esc(x.invoices) + '</td><td>' + esc(x.status) + '</td>' +
+             '<td style="white-space:nowrap">' +
+             '<button class="btn small" data-act="extend" data-id="' + esc(x.org_id) + '" data-name="' + esc(x.shop) + '" type="button">➕ تمديد</button> ' +
+             '<button class="btn small orange" data-act="close" data-id="' + esc(x.org_id) + '" data-name="' + esc(x.shop) + '" type="button">🔒 إغلاق</button> ' +
+             '<button class="btn small green" data-act="paid" data-id="' + esc(x.org_id) + '" data-name="' + esc(x.shop) + '" type="button">💰 تحويل لمدفوع</button> ' +
+             '<button class="btn small red" data-act="del" data-id="' + esc(x.org_id) + '" data-name="' + esc(x.shop) + '" type="button">🗑 حذف</button>' +
+             '</td></tr>';
+      });
+      box.innerHTML = h + '</tbody></table>';
+      box.querySelectorAll('button[data-act]').forEach(function (b) {
+        b.addEventListener('click', function () { act(b.getAttribute('data-act'), b.getAttribute('data-id'), b.getAttribute('data-name')); });
+      });
+    }).catch(function (e) { box.innerHTML = '<p class="login-sub">تعذّر تحميل القائمة: ' + esc(e.message || e) + '</p>'; });
+  }
+
+  function toggle() {
+    var box = $(BOX_ID);
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    loadSettings();
+    loadSignups();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(installUi, 2000); });
+  else setTimeout(installUi, 2000);
+})();
+
 })();

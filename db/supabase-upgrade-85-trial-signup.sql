@@ -164,8 +164,8 @@ begin
           jsonb_build_object('invoiceCap', coalesce(v_set.trial_invoice_cap,50), 'trial', true))
   returning id into v_org;
 
-  insert into public.profiles (id, org_id, full_name, role, login_name, phone)
-  values (v_uid, v_org, v_name, 'admin', v_user, v_phone);
+  insert into public.profiles (id, org_id, full_name, role, login_name)
+  values (v_uid, v_org, v_name, 'admin', v_user);
 
   insert into public.accounts (org_id, local_id, code, name_ar, type, parent_id, opening_debit, opening_credit, is_active) values
     (v_org, 1, '1', 'الأصول', 'group', NULL, 0, 0, true),
@@ -297,3 +297,79 @@ begin
     raise exception 'ترقية ٨٥: دالة التسجيل مش موجودة';
   end if;
 end $do$;
+
+-- (١٠) قائمة المسجّلين في التجربة — للمالك ومساعِديه
+create or replace function public.mizan_trial_signups()
+ returns table (org_id uuid, shop text, owner_name text, phone text, username text,
+                plan_start date, plan_end date, invoices bigint, status text, created_at timestamptz)
+ language plpgsql
+ stable
+ security definer
+ set search_path to 'public', 'pg_temp'
+as $function$
+begin
+  if not public.mizan_invite_manager() then raise exception 'غير مصرح'; end if;
+  return query
+    select o.id, o.name,
+           (select p.full_name from public.profiles p where p.org_id = o.id and p.role = 'admin' limit 1),
+           o.phone,
+           (select p.login_name from public.profiles p where p.org_id = o.id and p.role = 'admin' limit 1),
+           o.plan_start, o.plan_end,
+           (select count(*) from public.sales s where s.org_id = o.id),
+           case
+             when o.plan_status = 'suspended' then 'موقوفة'
+             when o.plan_end is not null and current_date > o.plan_end then 'منتهية'
+             else 'شغالة'
+           end,
+           o.created_at
+      from public.organizations o
+     where coalesce(o.plan,'') = 'trial'
+     order by o.created_at desc;
+end $function$;
+revoke all on function public.mizan_trial_signups() from public, anon;
+grant execute on function public.mizan_trial_signups() to authenticated;
+
+-- (١١) تحكم المالك في حساب تجربة واحد: تمديد المدة / إغلاق وفتح
+create or replace function public.mizan_trial_extend(p_org uuid, p_days integer)
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to 'public', 'pg_temp'
+as $function$
+declare v_end date;
+begin
+  if not public.mizan_invite_manager() then raise exception 'غير مصرح'; end if;
+  if p_days is null or p_days < 1 or p_days > 365 then raise exception 'عدد الأيام لازم من ١ إلى ٣٦٥'; end if;
+  if not exists (select 1 from public.organizations where id = p_org and coalesce(plan,'') = 'trial') then
+    raise exception 'الشركة دي مش حساب تجربة';
+  end if;
+  update public.organizations
+     set plan_end = greatest(coalesce(plan_end, current_date), current_date) + p_days,
+         plan_status = 'active'
+   where id = p_org
+   returning plan_end into v_end;
+  return jsonb_build_object('ok', true, 'plan_end', v_end);
+end $function$;
+
+create or replace function public.mizan_trial_close(p_org uuid, p_close boolean)
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to 'public', 'pg_temp'
+as $function$
+begin
+  if not public.mizan_invite_manager() then raise exception 'غير مصرح'; end if;
+  if not exists (select 1 from public.organizations where id = p_org and coalesce(plan,'') = 'trial') then
+    raise exception 'الشركة دي مش حساب تجربة';
+  end if;
+  update public.organizations
+     set plan_status = case when coalesce(p_close,true) then 'suspended' else 'active' end,
+         locked = coalesce(p_close,true)
+   where id = p_org;
+  return jsonb_build_object('ok', true, 'closed', coalesce(p_close,true));
+end $function$;
+
+revoke all on function public.mizan_trial_extend(uuid,integer) from public, anon;
+revoke all on function public.mizan_trial_close(uuid,boolean) from public, anon;
+grant execute on function public.mizan_trial_extend(uuid,integer) to authenticated;
+grant execute on function public.mizan_trial_close(uuid,boolean) to authenticated;
