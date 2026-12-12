@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   var CFG = window.MIZAN_CONFIG || {};
-  var sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "sb-mizan-auth" } });
+  var sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: false, autoRefreshToken: false } });
   var RL_KEY = "mizan_trial_rl_v1";
   var MAX_TRIES = 5, WINDOW_MS = 6 * 3600 * 1000;
 
@@ -91,8 +91,18 @@
       });
       if (res.error) throw res.error;
       if (!res.data || res.data.ok !== true) throw new Error((res.data && res.data.reason) || "التسجيل لم يكتمل.");
+      /* تسليم الجلسة للبرنامج: نفس مفتاح data.js (mizan_session_v1:<ref>) علشان يفتح داخل
+         وهو داخل، لأن عميل البرنامج نفسه persistSession=false. */
+      try {
+        var ss = await sb.auth.getSession();
+        var sess = ss && ss.data ? ss.data.session : null;
+        if (sess && sess.access_token && sess.refresh_token) {
+          var ref = String(CFG.url || "").split("//")[1].split(".")[0] || "default";
+          localStorage.setItem("mizan_session_v1:" + ref, JSON.stringify({ a: sess.access_token, r: sess.refresh_token }));
+        }
+      } catch (e0) { }
       show("ok", "تم إنشاء حسابك. بنفتح البرنامج...");
-      location.replace("index.html");
+      location.replace("../index.html");
     } catch (e) {
       var why = e && (e.message || e.error_description || e.msg) || "unknown";
       try {
