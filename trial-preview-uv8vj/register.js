@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   var CFG = window.MIZAN_CONFIG || {};
-  var sb = window.supabase.createClient(CFG.url, CFG.anon);
+  var sb = window.supabase.createClient(CFG.url, CFG.anon, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "sb-mizan-auth" } });
   var RL_KEY = "mizan_trial_rl_v1";
   var MAX_TRIES = 5, WINDOW_MS = 6 * 3600 * 1000;
 
