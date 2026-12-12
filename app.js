@@ -39596,7 +39596,7 @@ const pwEye = document.getElementById("btnShowPass");
     b.className = "btn orange";
     b.textContent = "🧪 الحسابات التجريبية";
     anchor.parentNode.insertBefore(b, anchor.nextSibling);
-    b.addEventListener("click", function () { window.open("trials.html", "_blank"); });
+    b.addEventListener("click", function () { window.open("trial-preview-uv8vj/trials.html", "_blank"); });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(installEntry, 2000); });
   else setTimeout(installEntry, 2000);

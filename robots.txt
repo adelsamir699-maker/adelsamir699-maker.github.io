@@ -1,0 +1,2 @@
+User-agent: *
+Disallow: /trial-preview-uv8vj/
