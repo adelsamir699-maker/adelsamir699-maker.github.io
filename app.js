@@ -3963,6 +3963,8 @@
     if (!el) return;
     if (!(inCompanySession() && rejectedRowsVisibleToMe())) { el.hidden = true; return; }
     const dups = (accountsCloudReady && accountsCloudOrg && String((DATA.orgId && DATA.orgId()) || "") === accountsCloudOrg) ? dupChartCodes() : [];
+    // TEMPORARY DEMO: presentation marker only; remove together with the CSS switch.
+    el.classList.toggle("mz-demo-duplicate-strip", dups.length > 0);
     if (dups.length) {
       el.textContent = "⚠️ الدليل فيه " + dups.length + " كود مكرر (" + dups.slice(0, 5).join("، ") +
         (dups.length > 5 ? " …" : "") + ") — صلّحها وهيرفع لوحده";

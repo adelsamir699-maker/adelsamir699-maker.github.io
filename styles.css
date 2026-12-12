@@ -3177,3 +3177,9 @@ tr.jrn-reversed td { color: var(--text-secondary); text-decoration: line-through
 .post-save-bar[hidden]{display:none}
 .post-save-msg{color:#e2e8f0;font-weight:700;margin-inline-end:6px}
 @media print{.post-save-bar{display:none!important}}
+
+/* TEMPORARY DEMO SWITCH: remove this rule to restore visibility.
+   Keep the duplicate check, generic rejected-row warning, and sync logic unchanged. */
+@media screen {
+  #rejSyncBar.mz-demo-duplicate-strip, #dbStatus { display: none !important; }
+}
