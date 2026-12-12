@@ -47,11 +47,18 @@
       if (r.error) throw r.error;
       var rows = r.data || [];
       if (!rows.length) { box.innerHTML = '<p style="color:#667">مفيش حسابات تجربة لحد الآن.</p>'; return; }
-      var h = '<table><thead><tr><th>المحل</th><th>المالك</th><th>التليفون</th><th>المستخدم</th><th>من</th><th>إلى</th><th>فواتير</th><th>أول فاتورة</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>';
+      var h = '<table><thead><tr><th>المحل</th><th>المالك</th><th>التليفون</th><th>المستخدم</th><th>من</th><th>إلى</th><th>فواتير / سقف</th><th>أول فاتورة</th><th>مستخدمين</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>';
       rows.forEach(function (x) {
         h += '<tr><td>' + esc(x.shop) + '</td><td>' + esc(x.owner_name) + '</td><td>' + esc(x.phone) + '</td><td>' + esc(x.username) +
-             '</td><td>' + esc(x.plan_start) + '</td><td>' + esc(x.plan_end) + '</td><td>' + esc(x.invoices) + '</td><td>' +
-             (x.first_invoice_hours == null ? 'لسه مفيش فاتورة' : 'بعد ' + esc(x.first_invoice_hours) + ' ساعة') + '</td><td>' + esc(x.status) + '</td><td>' +
+             '</td><td>' + esc(x.plan_start) + '</td><td>' +
+             '<input class="mini" type="date" data-f="end" data-id="' + esc(x.org_id) + '" value="' + esc(x.plan_end || '') + '">' +
+             '</td><td>' + esc(x.invoices) + ' / ' +
+             '<input class="mini" type="number" min="0" step="1" style="width:64px" data-f="cap" data-id="' + esc(x.org_id) + '" value="' + esc(x.invoice_cap == null ? '' : x.invoice_cap) + '">' +
+             '</td><td>' +
+             (x.first_invoice_hours == null ? 'لسه مفيش فاتورة' : 'بعد ' + esc(x.first_invoice_hours) + ' ساعة') + '</td><td>' +
+             '<input class="mini" type="number" min="1" max="50" step="1" style="width:56px" data-f="members" data-id="' + esc(x.org_id) + '" value="' + esc(x.max_members == null ? '' : x.max_members) + '">' +
+             '</td><td>' + esc(x.status) + '</td><td>' +
+             '<button class="small" data-a="save" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">💾 حفظ التعديل</button> ' +
              '<button class="small" data-a="extend" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">➕ تمديد</button> ' +
              '<button class="small orange" data-a="close" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">🔒 إغلاق</button> ' +
              '<button class="small green" data-a="paid" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">💰 مدفوع</button> ' +
@@ -63,7 +70,29 @@
       });
     }).catch(function (e) { box.innerHTML = '<p style="color:#b3261e">' + esc(e.message || e) + "</p>"; });
   }
+  function rowVal(orgId, f) {
+    var el = document.querySelector('input[data-f="' + f + '"][data-id="' + orgId + '"]');
+    return el ? String(el.value || "").trim() : "";
+  }
+  function saveRow(orgId, name) {
+    var end = rowVal(orgId, "end");
+    var cap = rowVal(orgId, "cap");
+    var mem = rowVal(orgId, "members");
+    var args = { p_org: orgId };
+    if (end) args.p_plan_end = end;
+    if (cap !== "") args.p_invoice_cap = parseInt(cap, 10);
+    if (mem !== "") args.p_max_members = parseInt(mem, 10);
+    note("بنحفظ تعديل «" + name + "»...", true);
+    rpc("mizan_trial_update", args).then(function (r) {
+      if (r.error) throw r.error;
+      var d = r.data || {};
+      note("تم: نهاية " + (d.plan_end || "-") + " · سقف " + (d.invoice_cap == null ? "بدون" : d.invoice_cap) +
+           " · مستخدمين " + (d.max_members == null ? "-" : d.max_members), true);
+      loadList();
+    }).catch(function (e) { note("ماحصلش حفظ: " + (e.message || e), false); });
+  }
   function act(kind, orgId, name) {
+    if (kind === "save") { saveRow(orgId, name); return; }
     if (kind === "extend") {
       var d = prompt("تمديد تجربة «" + name + "» بكام يوم؟", "7");
       if (d === null) return;
