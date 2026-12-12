@@ -102,7 +102,7 @@
         }
       } catch (e0) { }
       show("ok", "تم إنشاء حسابك. بنفتح البرنامج...");
-      location.replace("../index.html");
+      location.replace("index.html");
     } catch (e) {
       var why = e && (e.message || e.error_description || e.msg) || "unknown";
       try {
