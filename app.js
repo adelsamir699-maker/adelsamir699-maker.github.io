@@ -39654,7 +39654,7 @@ const pwEye = document.getElementById("btnShowPass");
   function check() {
     if (shown) return;
     if (!(window.DATA && DATA.clientSett && DATA.sesHas && DATA.sesHas())) {
-      if (tries++ < 40) setTimeout(check, 3000);
+      if (tries++ < 60) setTimeout(check, 1500);
       return;
     }
     DATA.clientSett().then(function (p) {
@@ -39692,6 +39692,14 @@ const pwEye = document.getElementById("btnShowPass");
       };
       window.__mzTrialRefresh();
       try { setInterval(window.__mzTrialRefresh, 20000); } catch (e0) { }
+      /* التحديث الفوري: أي ضغطة في البرنامج (حفظ/تنقل) تعيد حساب العدادات بلا انتظار */
+      var lastTick = 0;
+      document.addEventListener("click", function () {
+        var now = Date.now();
+        if (now - lastTick < 1500) return;
+        lastTick = now;
+        setTimeout(function () { try { window.__mzTrialRefresh(); } catch (e1) { } }, 600);
+      }, true);
     }).catch(function () { });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(check, 4000); });
