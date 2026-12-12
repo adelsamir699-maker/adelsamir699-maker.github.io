@@ -167,29 +167,25 @@ begin
   insert into public.profiles (id, org_id, full_name, role, login_name)
   values (v_uid, v_org, v_name, 'admin', v_user);
 
-  insert into public.accounts (org_id, local_id, code, name_ar, type, parent_id, opening_debit, opening_credit, is_active) values
-    (v_org, 1, '1', 'الأصول', 'group', NULL, 0, 0, true),
-    (v_org, 2, '11', 'الأصول المتداولة', 'group', NULL, 0, 0, true),
-    (v_org, 3, '111', 'الصناديق النقدية', 'asset', NULL, 0, 0, true),
-    (v_org, 4, '112', 'البنوك', 'asset', NULL, 0, 0, true),
-    (v_org, 5, '113', 'المحافظ الإلكترونية', 'asset', NULL, 0, 0, true),
-    (v_org, 6, '114', 'المخزون', 'asset', NULL, 0, 0, true),
-    (v_org, 7, '115', 'مديونيات العملاء', 'asset', NULL, 0, 0, true),
-    (v_org, 8, '12', 'الأصول الثابتة', 'group', NULL, 0, 0, true),
-    (v_org, 9, '13', 'الالتزامات', 'group', NULL, 0, 0, true),
-    (v_org, 10, '131', 'الالتزامات المتداولة', 'liability', NULL, 0, 0, true),
-    (v_org, 11, '132', 'مستحقات الموردين', 'liability', NULL, 0, 0, true),
-    (v_org, 12, '133', 'ضريبة المبيعات المستحقة', 'liability', NULL, 0, 0, true),
-    (v_org, 13, '14', 'حقوق الملكية', 'group', NULL, 0, 0, true),
-    (v_org, 14, '141', 'رأس المال', 'equity', NULL, 0, 0, true),
-    (v_org, 15, '142', 'الأرباح المحتجزة', 'equity', NULL, 0, 0, true),
-    (v_org, 16, '2', 'الإيرادات', 'group', NULL, 0, 0, true),
-    (v_org, 17, '21', 'إيرادات المبيعات', 'revenue', NULL, 0, 0, true),
-    (v_org, 18, '22', 'إيرادات أخرى', 'revenue', NULL, 0, 0, true),
-    (v_org, 19, '3', 'المصروفات', 'group', NULL, 0, 0, true),
-    (v_org, 20, '31', 'مصروفات عمومية وإدارية', 'expense', NULL, 0, 0, true),
-    (v_org, 21, '32', 'إيجارات وما شابه', 'expense', NULL, 0, 0, true);
-
+  insert into public.accounts (org_id, local_id, code, name_ar, type, parent_id, opening_debit, opening_credit, is_active)
+  select v_org, x.lid, x.code, x.nm, x.tp, NULL, 0, 0, true from (values
+    (1,'1','الأصول','group'),(2,'1.1','الأصول المتداولة','asset'),(3,'1.1.1','الصناديق النقدية','asset'),
+    (4,'1.1.2','البنوك والحسابات البنكية','asset'),(5,'1.1.3','المحافظ الإلكترونية','asset'),(6,'1.1.4','المخزون (بضاعة)','asset'),
+    (7,'1.1.5','مديونيات العملاء','asset'),(26,'1.2','شيكات تحت التحصيل','asset'),(24,'1.2.1','شيكات العملاء','asset'),
+    (8,'1.3','الأصول الثابتة','asset'),(9,'1.3.1','المباني والمعدات','asset'),(10,'2','الالتزامات','group'),
+    (11,'2.1','الالتزامات المتداولة','liability'),(12,'2.1.1','مستحقات الموردين','liability'),
+    (13,'2.1.2','ضريبة القيمة المضافة المحصلة','liability'),(22,'2.1.3','ضريبة القيمة المضافة المدفوعة','liability'),
+    (25,'2.1.4','شيكات مستحقة للموردين','liability'),(14,'3','حقوق الملكية','group'),(15,'3.1','رأس المال','equity'),
+    (16,'3.2','الأرباح المحتجزة','equity'),(23,'3.3','مسحوبات الشركاء','equity'),(17,'4','الإيرادات','group'),
+    (18,'4.1','إيرادات المبيعات','revenue'),(19,'5','المصروفات','group'),(20,'5.1','مصروفات عمومية وإدارية','expense'),
+    (21,'5.2','إيجارات وما شابه','expense')
+  ) as x(lid, code, nm, tp);
+  -- ربط الآباء من الأكواد المنقّطة (parent_id رقم محلي في هذا الجدول)
+  update public.accounts c set parent_id = p.local_id
+    from public.accounts p
+   where c.org_id = v_org and p.org_id = v_org
+     and p.code = regexp_replace(c.code, '\.[0-9]+$', '')
+     and p.code <> c.code;
   insert into public.treasury (org_id, local_id, name, type, opening_balance, balance, is_active)
   values (v_org, 1, 'الصندوق الرئيسي', 'cash', 0, 0, true);
 
