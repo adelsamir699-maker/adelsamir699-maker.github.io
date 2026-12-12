@@ -41,6 +41,10 @@
   }
   function arabicErr(msg) {
     var t = String(msg || "");
+    if (t === "PHONE_TAKEN") return "الرقم ده مستخدم بالفعل. كل رقم بياخد تجربة واحدة.";
+    if (t === "USER_TAKEN") return "اسم المستخدم ده محجوز. جرّب اسم تاني.";
+    if (t === "TRIAL_CLOSED") return "التسجيل التجريبي مقفول حالياً.";
+    if (t === "TRIAL_TOKEN") return "الرابط ده مش صالح. اطلب رابط التسجيل الجديد.";
     if (/already registered|already exists|User already/i.test(t)) return "اسم المستخدم محجوز. جرّب اسم تاني.";
     if (/Password should be|password/i.test(t)) return "كلمة المرور قصيرة أو ضعيفة. اختار ٦ حروف/أرقام على الأقل.";
     if (/rate limit|too many/i.test(t)) return "محاولات كتير. استنى شوية وجرّب تاني.";
@@ -86,6 +90,17 @@
     show("ok", "بنجهّز حسابك...");
     rateBump();
     try {
+      /* فحص مسبق على السيرفر قبل إنشاء حساب الدخول: الرقم المستخدم واسم المستخدم
+         الموجود بيترفضوا هنا، فمفيش حساب يتيم ولا اسم محجوز من غير شركة. */
+      var pre = await sb.rpc("mizan_trial_precheck", { p_phone: phone, p_username: user, p_token: token() || null });
+      if (pre.error) throw pre.error;
+      if (pre.data && pre.data.ok === false) {
+        var pr = String(pre.data.reason || "");
+        if (pr === "phone_taken") throw new Error("PHONE_TAKEN");
+        if (pr === "user_taken") throw new Error("USER_TAKEN");
+        if (pr === "closed") throw new Error("TRIAL_CLOSED");
+        if (pr === "token") throw new Error("TRIAL_TOKEN");
+      }
       var up = await sb.auth.signUp({ email: user + "@mizan.app", password: p1 });
       if (up.error) throw up.error;
       if (!up.data || !up.data.session) {
