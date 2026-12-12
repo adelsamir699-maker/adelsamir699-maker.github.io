@@ -2744,6 +2744,8 @@
         if (n === "treasury") pairs = dedupeTreasury(pairs, n);
         assignLocalIds(n, pairs.map(function (p) { return p.loc; }));
         W[n] = pairs.map(function (p) { return p.loc; });
+        // Preserve account read quality through mapping; absent rows are not tombstones.
+        if (n === "accounts" && rows.mizanIncomplete) W[n].mizanIncomplete = true;
         // 🧱 بناء 248: الجدول ده وصل فعلًا ⇒ أي ترحيل/إعادة حساب مبنية عليه بقت مسموحة.
         // قبل كده العلامة دي كانت بتتسجل بس في loadLazyAll (الجداول الكسولة)، فالجداول
         // اللي بتيجي في الحزمة الكاملة — وعلى راسها checks — فضّلت «معلّقة للأبد» وكان
@@ -2943,7 +2945,10 @@
     var meta = META[name];
     if (!meta || !DATA.isOnline() || !DATA.client() || !DATA.loadLazy) return Promise.resolve(null);
     // 🛡 L1: opts.from (نافذة زمنية) ⇒ الفواتير القديمة بره النافذة ما بتتسحبش — الكامل عند full pull
-    return DATA.loadLazy(name, opts || undefined).then(function (rows) {
+    const pendingRead = name === "accounts" && DATA.readComplete
+      ? DATA.readComplete(name, { strictOrg: true })
+      : DATA.loadLazy(name, opts || undefined);
+    return pendingRead.then(function (rows) {
       rememberIds(name, rows);
       // 🧱 بناء 286: سحب الخزينة لازم يمرّ على نفس منقي التكرار بتاع الدخول،
       // وإلا «تحديث من السحابة» يرجّع ٣ إنستا في نفس الجلسة بعد ما اتصلحوا.
@@ -2951,6 +2956,7 @@
         .filter(function (p) { return p && p.loc && p.loc.id != null; });
       if (name === "treasury") pairs = dedupeTreasury(pairs, name);
       var mapped = pairs.map(function (p) { return p.loc; });
+      if (name === "accounts" && rows.mizanIncomplete) mapped.mizanIncomplete = true;
       if (!meta.itemsTable) return mapped;
       var itemsTable = meta.itemsTable;
       var parentField = meta.itemsParentField || PARENT_OF[itemsTable];

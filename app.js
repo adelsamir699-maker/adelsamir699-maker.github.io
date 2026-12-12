@@ -2659,7 +2659,7 @@
   }
 
   function accountsMarkAllDirty() {
-    (accounts || []).forEach((a) => { if (a && a.id != null) accountsDirty.add(Number(a.id)); });
+    (accounts || []).forEach((a) => { if (a && a.id != null && !uncertainLocalAccountIds.has(Number(a.id))) accountsDirty.add(Number(a.id)); });
     accountsRemoved = new Set();
     outboxSave("accounts", accountsDirty, accountsRemoved);
   }
@@ -2820,7 +2820,7 @@
       (accounts || []).forEach((a) => {
         if (!a || a.id == null) return;
         const id = Number(a.id);
-        if (have[id] || accountsDirty.has(id)) return;
+        if (have[id] || accountsDirty.has(id) || uncertainLocalAccountIds.has(id)) return;
         accountsDirty.add(id); added++;
       });
       // 🧱 بناء 243: «مطلوب حذف» لسطر مش على السحابة = اتنفّذ ⇒ يتشال من الطابور.
@@ -16300,6 +16300,7 @@ function saveSettings() {
      (console + audit_logs) مرة واحدة في الجلسة — ممنوع تخمين حساب. */
   let healOrphanWarned = {};
   function healOrphanJrnLines() {
+    if (accountsSnapshotIncomplete || uncertainLocalAccountIds.size) return 0;
     if (!Array.isArray(accounts) || !accounts.length) return 0;
     if (!Array.isArray(journalEntries) || !journalEntries.length) return 0;
     const byId = {};
@@ -16369,7 +16370,7 @@ function saveSettings() {
           l.accountId = Number(target.id);
           l.accountName = String(target.code || "") + " - " + String(target.nameAr || "");
           ch = true;
-        } else if (!(idNum > 0 && byId[idNum])) {
+        } else if (!(idNum > 0 && byId[idNum]) && !uncertainLocalAccountIds.has(idNum)) {
           unresolved++;
           const wk = "acct:orphan:" + String(e.id) + ":" + String(idNum || 0);
           if (!healOrphanWarned[wk]) {
@@ -16605,6 +16606,10 @@ function saveSettings() {
         const cloud = one.rows;
         if (!Array.isArray(cloud)) return;          // فشل/أوفلاين ⇒ ممنوع نمسح أو نعلن نجاح
         rowsTotal += cloud.length;
+        if (t.name === "accounts") {
+          noteAccountRead(cloud, t.get());
+          if (accountsSnapshotIncomplete) return;
+        }
         const sets = pullKeepSets(t.name);
         const m = mergePulled(cloud, t.get() || [], sets, t.fix);
         if (t.name === "products" && full) { try { m.merged = pruneDeletedProducts(m.merged, cloud); } catch (e) { } }
@@ -35469,10 +35474,25 @@ const pwEye = document.getElementById("btnShowPass");
     });
     return n;
   }
+  let accountsSnapshotIncomplete = false;
+  let uncertainLocalAccountIds = new Set();
+  function noteAccountRead(cloudArr, localArr) {
+    accountsSnapshotIncomplete = !Array.isArray(cloudArr) || !cloudArr.length || cloudArr.mizanIncomplete === true;
+    const present = new Set((Array.isArray(cloudArr) ? cloudArr : []).filter(r => r && r.id != null).map(r => Number(r.id)));
+    const pending = new Set();
+    try {
+      const q = (outboxAll() || {}).accounts;
+      if (q && Array.isArray(q.i)) q.i.forEach(id => pending.add(Number(id)));
+    } catch (e) { }
+    const held = new Set((Array.isArray(localArr) ? localArr : []).filter(r => r && r.id != null && !present.has(Number(r.id)) && !pending.has(Number(r.id))).map(r => Number(r.id)));
+    if (accountsSnapshotIncomplete) uncertainLocalAccountIds.forEach(id => held.add(id));
+    uncertainLocalAccountIds = held;
+  }
   function mergeAccountsCloudLocal(cloudArr, localArr) {
+    noteAccountRead(cloudArr, localArr);
     cloudArr = Array.isArray(cloudArr) ? cloudArr : [];
     localArr = Array.isArray(localArr) ? localArr : [];
-    if (!cloudArr.length) return { merged: localArr.slice(), extras: 0, dropped: 0 };
+    if (accountsSnapshotIncomplete || !cloudArr.length) return { merged: localArr.slice(), extras: 0, dropped: 0 };
     const seen = {}, codes = {};
     cloudArr.forEach(function (r) {
       if (!r || r.id == null) return;
@@ -35495,6 +35515,7 @@ const pwEye = document.getElementById("btnShowPass");
       removed = (q && Array.isArray(q.r)) ? q.r.map(Number) : [];
     } catch (e) { }
     const pendingSet = new Set(pending), removedSet = new Set(removed);
+    const retained = [];
     const purge = [], extras = [], dropped = [], droppedIds = [];
     const localById = {};
     localArr.forEach(function (r) { if (r && r.id != null) localById[String(r.id)] = r; });
@@ -35518,7 +35539,7 @@ const pwEye = document.getElementById("btnShowPass");
     localArr.forEach(function (r) {
       if (!r || r.id == null || seen[String(r.id)]) return;
       const c0 = String(r.code || "").trim();
-      if (c0 && codes[c0] && codes[c0] !== String(r.id)) dupPre.push(Number(r.id));
+      if (!uncertainLocalAccountIds.has(Number(r.id)) && c0 && codes[c0] && codes[c0] !== String(r.id)) dupPre.push(Number(r.id));
     });
     if (dupPre.length) {
       /* 🧱 بناء 509: نسخة أمان كاملة قبل أي لمس. */
@@ -35536,6 +35557,7 @@ const pwEye = document.getElementById("btnShowPass");
       /* 🧱 بناء 500: الدمج الحقيقي. الرصيد الافتتاحي للصف المحلي بيتضاف للصف الباقي
          اللي على السحابة، وكل سطور القيود والمراجع بتتحوّل لمعرّفه، وبعدها الصف بيتشال.
          لو الصف الباقي مش موجود لأي سبب، الصف المحلي يفضل زي ما هو (وقفة أمان). */
+      if (uncertainLocalAccountIds.has(id)) { retained.push(r); return; }
       if (duplicate) {
         /* 🧱 بناء 510: لو في نسخة رجوع لسه ما اترفعتش، ممنوع تحويل جديد — بنسيب الصف
            زي ما هو (وقفة) لحد ما السحابة تاخد قيم النسخة، وبعدها التحويل يرجع يشتغل. */
@@ -35589,7 +35611,7 @@ const pwEye = document.getElementById("btnShowPass");
         return;
       }
       if (pendingSet.has(id) && !removedSet.has(id)) extras.push(r);
-      else { dropped.push(r); droppedIds.push(id); }
+      else { retained.push(r); }
     });
     if (purge.length || droppedIds.length) {
       const nextPending = new Set(pendingSet), nextRemoved = new Set(removedSet);
@@ -35634,7 +35656,7 @@ const pwEye = document.getElementById("btnShowPass");
         if (bad) accountsCacheSet(mergedJson);
       } catch (e) { }
     }
-    return { merged: cloudArr.concat(extras), extras: extras.length, dropped: dropped.length, transferred: movedTotal, repointed: repointedTotal };
+    return { merged: cloudArr.concat(extras, retained), extras: extras.length, dropped: dropped.length, transferred: movedTotal, repointed: repointedTotal };
   }
 
   /* 🧱 بناء 257 (بند #14): حالة الوردية ما ترجعش لورا بعد الدمج.
@@ -35744,6 +35766,7 @@ const pwEye = document.getElementById("btnShowPass");
       try { renderRejectedBar(); } catch (e) { }
     } else {
       A.accountsCloudUnknown = true;
+      noteAccountRead(cloudAccounts, accounts);
     }
     step("sales", S.sales, sales, function (v) { sales = v; });
     step("purchases", S.purchases, purchases, function (v) { purchases = v; });
@@ -35836,7 +35859,7 @@ const pwEye = document.getElementById("btnShowPass");
       if (!cloudN || (accounts.length >= cloudN && !provisional)) return 0;
       const before = accounts.length;
       return DATA.readComplete("accounts").then(function (rows) {
-        if (!Array.isArray(rows) || rows.length < cloudN) return 0;
+        if (!Array.isArray(rows) || rows.mizanIncomplete || rows.length < cloudN) return 0;
         const am = mergeAccountsCloudLocal(rows, accounts);
         if (!am || !Array.isArray(am.merged)) return 0;
         if (am.merged.length <= before && !provisional) return 0;
