@@ -39651,6 +39651,26 @@ const pwEye = document.getElementById("btnShowPass");
     el.style.background = bg; el.style.color = fg;
     el.innerHTML = html;
   }
+  /* بناء 542 — العداد يتحدث لحظة الحفظ نفسه: نلف دوال الحفظ في DATA ونطلب
+     إعادة الحساب بعد ما الحفظ يخلص، بدل ما نستنى دورة الـ20 ثانية. */
+  function hookSaves() {
+    if (!window.DATA || window.__mzTrialHooked) return;
+    window.__mzTrialHooked = true;
+    ["saveRow", "saveRows", "remove", "removeWhere"].forEach(function (k) {
+      var f = window.DATA[k];
+      if (typeof f !== "function") return;
+      window.DATA[k] = function () {
+        var r = f.apply(window.DATA, arguments);
+        try {
+          Promise.resolve(r).then(function () {
+            setTimeout(function () { try { if (window.__mzTrialRefresh) window.__mzTrialRefresh(); } catch (e) { } }, 150);
+          }, function () { });
+        } catch (e) { }
+        return r;
+      };
+    });
+  }
+
   function check() {
     if (shown) return;
     if (!(window.DATA && DATA.clientSett && DATA.sesHas && DATA.sesHas())) {
@@ -39661,6 +39681,7 @@ const pwEye = document.getElementById("btnShowPass");
       var org = p && p.org ? p.org : null;
       if (!org || String(org.plan || "") !== "trial") return;
       shown = true;
+      hookSaves();
       var days = dayDiff(org.plan_end);
       var expired = days !== null && days < 0;
       var cap = org.features && org.features.invoiceCap ? Number(org.features.invoiceCap) : 0;
