@@ -39649,12 +39649,15 @@ const pwEye = document.getElementById("btnShowPass");
         paint('⏳ <b>انتهت فترة التجربة</b> — البيانات محفوظة والحساب للقراءة فقط. للاستمرار في الحفظ والإضافة اشترك. ' + btn, "#fdecea", "#8a1c14");
         return;
       }
-      paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم' + (cap ? ' · أقصى ' + cap + ' فاتورة' : '') + ' ' + btn, "#fff6e0", "#6b4a00");
+      paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم' + ' ' + btn, "#fff6e0", "#6b4a00");
       if (cap) {
         Promise.resolve(window.DATA.countRows ? DATA.countRows("sales") : 0).then(function (n) {
-          if (Number(n) >= cap && !capNotified) {
+          var used = Number(n) || 0, left = cap - used;
+          if (left <= 0 && !capNotified) {
             capNotified = true;
-            paint('⏳ <b>وصلت لسقف عدد الفواتير</b> في الحساب التجريبي (' + cap + '). البيانات محفوظة والقراءة شغالة، والحفظ الجديد بيتوقف لحد الاشتراك. ' + btn, "#fdecea", "#8a1c14");
+            paint('⏳ <b>خلصت فواتير التجربة</b> (' + cap + '). البيانات محفوظة والقراءة شغالة، والحفظ الجديد بيتوقف لحد الاشتراك. ' + btn, "#fdecea", "#8a1c14");
+          } else if (left > 0) {
+            paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم · فاضل <b>' + left + '</b> فاتورة في التجربة ' + btn, "#fff6e0", "#6b4a00");
           }
         }).catch(function () { });
       }

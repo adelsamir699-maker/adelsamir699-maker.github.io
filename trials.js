@@ -16,8 +16,8 @@
   function fill(s) {
     if (!s) return;
     $("trialEnabled").checked = !!s.enabled;
-    $("trialDays").value = s.days || 14;
-    $("trialCap").value = s.cap || 50;
+    $("trialDays").value = s.days || 7;
+    $("trialCap").value = s.cap || 20;
     $("trialLink").value = linkFor(s.token);
   }
   function loadSettings() {
@@ -47,10 +47,11 @@
       if (r.error) throw r.error;
       var rows = r.data || [];
       if (!rows.length) { box.innerHTML = '<p style="color:#667">مفيش حسابات تجربة لحد الآن.</p>'; return; }
-      var h = '<table><thead><tr><th>المحل</th><th>المالك</th><th>التليفون</th><th>المستخدم</th><th>من</th><th>إلى</th><th>فواتير</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>';
+      var h = '<table><thead><tr><th>المحل</th><th>المالك</th><th>التليفون</th><th>المستخدم</th><th>من</th><th>إلى</th><th>فواتير</th><th>أول فاتورة</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>';
       rows.forEach(function (x) {
         h += '<tr><td>' + esc(x.shop) + '</td><td>' + esc(x.owner_name) + '</td><td>' + esc(x.phone) + '</td><td>' + esc(x.username) +
-             '</td><td>' + esc(x.plan_start) + '</td><td>' + esc(x.plan_end) + '</td><td>' + esc(x.invoices) + '</td><td>' + esc(x.status) + '</td><td>' +
+             '</td><td>' + esc(x.plan_start) + '</td><td>' + esc(x.plan_end) + '</td><td>' + esc(x.invoices) + '</td><td>' +
+             (x.first_invoice_hours == null ? 'لسه مفيش فاتورة' : 'بعد ' + esc(x.first_invoice_hours) + ' ساعة') + '</td><td>' + esc(x.status) + '</td><td>' +
              '<button class="small" data-a="extend" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">➕ تمديد</button> ' +
              '<button class="small orange" data-a="close" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">🔒 إغلاق</button> ' +
              '<button class="small green" data-a="paid" data-id="' + esc(x.org_id) + '" data-n="' + esc(x.shop) + '">💰 مدفوع</button> ' +
