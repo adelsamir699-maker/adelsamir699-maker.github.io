@@ -86,7 +86,7 @@
         var li = await sb.auth.signInWithPassword({ email: user + "@mizan.app", password: p1 });
         if (li.error) throw li.error;
       }
-      var res = await sb.rpc("mizan_trial_register_logged", {
+      var res = await sb.rpc("mizan_trial_register", {
         p_shop: shop, p_name: name, p_phone: phone, p_username: user, p_token: token() || null
       });
       if (res.error) throw res.error;
@@ -94,7 +94,11 @@
       show("ok", "تم إنشاء حسابك. بنفتح البرنامج...");
       location.replace("index.html");
     } catch (e) {
-      show("err", arabicErr(e && (e.message || e.error_description || e.msg)));
+      var why = e && (e.message || e.error_description || e.msg) || "unknown";
+      try {
+        await sb.rpc("mizan_trial_log_refusal", { p_phone: phone, p_username: user, p_shop: shop, p_reason: why });
+      } catch (e2) { }
+      show("err", arabicErr(why));
       $("btnReg").disabled = false;
     }
   }
