@@ -39614,7 +39614,7 @@ const pwEye = document.getElementById("btnShowPass");
   function dayDiff(endISO) {
     try {
       var end = new Date(String(endISO) + "T23:59:59");
-      return Math.ceil((end.getTime() - Date.now()) / 86400000);
+      return Math.floor((end.getTime() - Date.now()) / 86400000);
     } catch (e) { return null; }
   }
   function bar() {
@@ -39670,19 +39670,28 @@ const pwEye = document.getElementById("btnShowPass");
         blockingNotice("end");
         return;
       }
-      paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم' + ' ' + btn, "#fff6e0", "#6b4a00");
-      if (cap) {
+      window.__mzTrialRefresh = function () {
+        var d = dayDiff(org.plan_end);
+        var dayTxt = d === null ? "" : (d > 0 ? 'باقي <b>' + d + '</b> يوم' : 'انتهت التجربة');
+        if (d !== null && d === 0) dayTxt = 'آخر يوم في التجربة';
+        if (d !== null && d < 0) {
+          paint('⏳ <b>انتهت فترة التجربة المجانية</b> — البيانات محفوظة والقراءة شغالة. للاشتراك: ' + btn, "#fdecea", "#8a1c14");
+          blockingNotice("end");
+          return;
+        }
+        if (!cap) { paint('🧪 <b>حساب تجريبي</b> — ' + dayTxt + ' ' + btn, "#fff6e0", "#6b4a00"); return; }
         Promise.resolve(window.DATA.countRows ? DATA.countRows("sales") : 0).then(function (n) {
           var used = Number(n) || 0, left = cap - used;
-          if (left <= 0 && !capNotified) {
-            capNotified = true;
+          if (left <= 0) {
             paint('⏳ <b>خلصت فواتير التجربة</b> (' + cap + '). البيانات محفوظة والقراءة شغالة، والحفظ الجديد بيتوقف لحد الاشتراك. ' + btn, "#fdecea", "#8a1c14");
-            blockingNotice("cap");
-          } else if (left > 0) {
-            paint('🧪 <b>حساب تجريبي</b> — باقي <b>' + days + '</b> يوم · فاضل <b>' + left + '</b> فاتورة في التجربة ' + btn, "#fff6e0", "#6b4a00");
+            if (!capNotified) { capNotified = true; blockingNotice("cap"); }
+          } else {
+            paint('🧪 <b>حساب تجريبي</b> — ' + dayTxt + ' · فاضل <b>' + left + '</b> فاتورة في التجربة ' + btn, "#fff6e0", "#6b4a00");
           }
         }).catch(function () { });
-      }
+      };
+      window.__mzTrialRefresh();
+      try { setInterval(window.__mzTrialRefresh, 20000); } catch (e0) { }
     }).catch(function () { });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(check, 4000); });
