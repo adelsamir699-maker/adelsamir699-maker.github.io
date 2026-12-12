@@ -1,12 +1,9 @@
--- رجوع ترقية ٨٥ — يعيد المزامنة لوضعها ويحذف كل ما أضافته الترقية.
-do $do$
-begin
-  if to_regprocedure('public.mizan_sync_batch_v2_inner(jsonb,bigint)') is not null then
-    drop function if exists public.mizan_sync_batch_v2(jsonb,bigint);
-    execute 'alter function public.mizan_sync_batch_v2_inner(jsonb,bigint) rename to mizan_sync_batch_v2';
-    grant execute on function public.mizan_sync_batch_v2(jsonb,bigint) to authenticated;
-  end if;
-end $do$;
+-- رجوع ترقية ٨٥ — يرجع دالة المزامنة لجسمها الأصلي حرفيًا ويحذف كل ما أضافته الترقية.
+-- الجسم الأصلي محفوظ في db/supabase-upgrade-85-sync-original.sql (بصمة md5 276a1514d576d34d8c911cf9b79f3ef6 · 3587 حرفًا).
+\i supabase-upgrade-85-sync-original.sql
+drop function if exists public.mizan_trial_close(uuid,boolean);
+drop function if exists public.mizan_trial_extend(uuid,integer);
+drop function if exists public.mizan_trial_signups();
 drop function if exists public.mizan_trial_invoice_cap_hit(uuid);
 drop function if exists public.mizan_org_writable(uuid);
 drop function if exists public.mizan_trial_register(text,text,text,text,text);

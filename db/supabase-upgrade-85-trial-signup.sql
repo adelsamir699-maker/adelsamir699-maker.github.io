@@ -14,13 +14,13 @@
 --   ٣) `mizan_trial_public` — anon: هل التسجيل مفتوح (بلا أي رقم عن مدة التجربة).
 --   ٤) `mizan_trial_register` — إنشاء شركة تجربة + ملف مالك + شجرة الحسابات (نفس بذور
 --      `create_org_and_profile` بصفر أرصدة، قرار ٤٤) داخل معاملة واحدة.
---   ٥) `mizan_org_writable` + حراسة على `mizan_sync_batch_v2` (الدالة القديمة تتحوّل
---      `_inner` ويُمنع نداءها مباشرة) ⇒ انتهاء التجربة أو بلوغ السقف = رفض الكتابة
---      برسالة عربية، والقراءة شغالة، والبيانات كما هي.
+--   ٥) `mizan_org_writable` + كتلة حراسة داخل جسم `mizan_sync_batch_v2`
+--      ⇒ انتهاء التجربة أو بلوغ السقف = رفض الكتابة برسالة عربية، والقراءة شغالة.
 --
 -- ملاحظات:
 --   • الملف بلا begin/commit (نمط ٢٤/٦٤/٨٤) — المشغّل يفتح معاملة واحدة.
---   • إضافي فقط: لا تعديل لجدول أو دالة قائمة عدا إعادة تسمية دالة المزامنة + غلاف.
+--   • إضافي فقط للجداول؛ الاستثناء الوحيد: كتلة حراسة مضافة داخل جسم دالة المزامنة
+--     (الجسم الأصلي محفوظ ومُختبَر الرجوع إليه).
 --   • الرجوع: db/supabase-upgrade-85-rollback.sql
 -- ============================================================================
 
@@ -233,39 +233,14 @@ as $function$
     false);
 $function$;
 
--- (٧) حراسة المزامنة: الدالة الحيّة تتحوّل _inner + غلاف يفحص قبل التنفيذ
-do $do$
-begin
-  if to_regprocedure('public.mizan_sync_batch_v2_inner(jsonb,bigint)') is null then
-    execute 'alter function public.mizan_sync_batch_v2(jsonb,bigint) rename to mizan_sync_batch_v2_inner';
-  end if;
-end $do$;
-revoke all on function public.mizan_sync_batch_v2_inner(jsonb,bigint) from public, anon, authenticated;
-
-create or replace function public.mizan_sync_batch_v2(p_ops jsonb, p_epoch bigint default null)
- returns jsonb
- language plpgsql
- security invoker
- set search_path to 'public', 'pg_temp'
-as $function$
-declare
-  v_org uuid := public.current_org();
-  v_w jsonb;
-begin
-  if v_org is null then raise exception 'مزامنة v2: لا توجد شركة للجلسة' using errcode='42501'; end if;
-  v_w := public.mizan_org_writable(v_org);
-  if not coalesce((v_w->>'ok')::boolean, false) then
-    raise exception '%', coalesce(v_w->>'reason','الكتابة مقفولة') using errcode='42501';
-  end if;
-  if exists (
-    select 1 from jsonb_array_elements(coalesce(p_ops,'[]'::jsonb)) e
-     where e->>'table' = 'sales' and jsonb_array_length(coalesce(e->'rows','[]'::jsonb)) > 0
-  ) and public.mizan_trial_invoice_cap_hit(v_org) then
-    raise exception 'وصلت لسقف عدد الفواتير المسموح في حساب التجربة. البيانات محفوظة وتقدر تكمل بعد ترقية الحساب.' using errcode='42501';
-  end if;
-  return public.mizan_sync_batch_v2_inner(p_ops, p_epoch);
-end $function$;
-
+-- (٧) حراسة المزامنة — **داخل جسم الدالة نفسها** (لا غلاف ولا إعادة تسمية)
+--   السبب: أول تنفيذ استخدم دالة غلاف security invoker تنادي نسخة داخلية، لكن النسخة
+--   الداخلية مسحوبة الصلاحية من authenticated ⇒ كل مزامنة رجعت
+--   «permission denied for function mizan_sync_batch_v2_inner» واتلغت فورًا (رجوع
+--   بالاسم الأصلي ونفس بصمة الجسم 276a1514…). الحل المعتمد: كتلة حراسة داخل الجسم
+--   بعد فحص v_org مباشرةً. الجسم الأصلي محفوظ حرفيًا في db/supabase-upgrade-85-sync-original.sql
+--   والرجوع يعيده كما هو.
+--   ما تضيفه الكتلة: (١) رفض الكتابة لو الشركة تجربة منتهية (٢) رفض صفوف sales عند بلوغ السقف.
 -- (٨) الصلاحيات
 revoke all on function public.mizan_trial_settings_get() from public, anon;
 revoke all on function public.mizan_trial_settings_save(boolean,integer,integer,boolean) from public, anon;
