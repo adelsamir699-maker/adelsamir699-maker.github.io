@@ -10,8 +10,9 @@
   function deny(t) { $("panel").hidden = true; var m = $("msg"); m.hidden = false; m.textContent = t; }
   function rpc(name, args) { return sb.rpc(name, args || {}); }
   function linkFor(tok) {
-    var base = location.origin + location.pathname.replace(/[^/]*$/, "");
-    return base + "register.html" + (tok ? "?t=" + encodeURIComponent(tok) : "");
+    var url = new URL("/register.html", location.origin);
+    if (tok) url.searchParams.set("t", tok);
+    return url.href;
   }
   function fill(s) {
     if (!s) return;
