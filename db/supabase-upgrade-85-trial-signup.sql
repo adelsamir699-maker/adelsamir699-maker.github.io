@@ -126,7 +126,7 @@ declare
   v_set public.program_settings;
   v_shop text := nullif(btrim(coalesce(p_shop,'')), '');
   v_name text := nullif(btrim(coalesce(p_name,'')), '');
-  v_phone text := regexp_replace(coalesce(p_phone,''), '\s', '', 'g');
+  v_phone text := regexp_replace(coalesce(p_phone,''), '[^0-9]', '', 'g');
   v_user text := lower(nullif(btrim(coalesce(p_username,'')), ''));
   v_end date;
 begin
@@ -145,10 +145,12 @@ begin
 
   if v_shop is null then raise exception 'اكتب اسم المحل أو الشركة.'; end if;
   if v_name is null then raise exception 'اكتب اسمك.'; end if;
-  if v_phone !~ '^01[0125][0-9]{8}$' then raise exception 'رقم الموبايل مش صحيح (١١ رقم يبدأ بـ 010/011/012/015).'; end if;
+  if left(v_phone,2) = '20' and length(v_phone) = 12 then v_phone := '0' || substr(v_phone,3); end if;
+  if left(v_phone,3) = '002' and length(v_phone) = 13 then v_phone := '0' || substr(v_phone,4); end if;
+  if v_phone !~ '^01[0125][0-9]{8}$' then raise exception 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015'; end if;
   if v_user is null or v_user !~ '^[a-z0-9_]{3,20}$' then raise exception 'اسم المستخدم لازم ٣-٢٠ حرف إنجليزي أو رقم أو _.'; end if;
 
-  if exists (select 1 from public.organizations o where regexp_replace(coalesce(o.phone,''), '\s','','g') = v_phone) then
+  if exists (select 1 from public.organizations o where regexp_replace(coalesce(o.phone,''), '[^0-9]','','g') = v_phone) then
     raise exception 'الرقم ده مستخدم بالفعل. كل رقم بياخد تجربة واحدة.';
   end if;
   if exists (select 1 from public.profiles p where lower(coalesce(p.login_name,'')) = v_user)
@@ -158,10 +160,10 @@ begin
 
   v_end := current_date + coalesce(v_set.trial_days,14);
 
-  insert into public.organizations (name, phone, plan, plan_status, plan_start, plan_end, owner_id, invite_code, features)
+  insert into public.organizations (name, phone, plan, plan_status, plan_start, plan_end, owner_id, invite_code, features, max_members)
   values (v_shop, v_phone, 'trial', 'active', current_date, v_end, v_uid,
           upper(substr(md5(random()::text),1,8)),
-          jsonb_build_object('invoiceCap', coalesce(v_set.trial_invoice_cap,50), 'trial', true))
+          jsonb_build_object('invoiceCap', coalesce(v_set.trial_invoice_cap,50), 'trial', true), 1)
   returning id into v_org;
 
   insert into public.profiles (id, org_id, full_name, role, login_name)

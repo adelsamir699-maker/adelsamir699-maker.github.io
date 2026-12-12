@@ -33,6 +33,12 @@
     var s = rateState(); s.n++; s.t = Date.now();
     try { localStorage.setItem(RL_KEY, JSON.stringify(s)); } catch (e) {}
   }
+  function normPhone(v) {
+    var d = String(v || "").replace(/[^0-9]/g, "");
+    if (d.length === 12 && d.slice(0, 2) === "20") d = "0" + d.slice(2);
+    if (d.length === 13 && d.slice(0, 3) === "002") d = "0" + d.slice(3);
+    return d;
+  }
   function arabicErr(msg) {
     var t = String(msg || "");
     if (/already registered|already exists|User already/i.test(t)) return "اسم المستخدم محجوز. جرّب اسم تاني.";
@@ -62,13 +68,13 @@
     ev.preventDefault();
     var shop = ($("rShop").value || "").trim();
     var name = ($("rName").value || "").trim();
-    var phone = ($("rPhone").value || "").replace(/\s/g, "");
+    var phone = normPhone($("rPhone").value);
     var user = ($("rUser").value || "").trim().toLowerCase();
     var p1 = $("rPass").value || "", p2 = $("rPass2").value || "";
 
     if (shop.length < 2) return show("err", "اكتب اسم المحل أو الشركة.");
     if (name.length < 2) return show("err", "اكتب اسمك.");
-    if (!/^01[0125][0-9]{8}$/.test(phone)) return show("err", "رقم الموبايل مش صحيح (١١ رقم يبدأ بـ 010/011/012/015).");
+    if (!/^01[0125][0-9]{8}$/.test(phone)) return show("err", "رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015 — مثال: 01012345678");
     if (!/^[a-z0-9_]{3,20}$/.test(user)) return show("err", "اسم المستخدم لازم ٣-٢٠ حرف إنجليزي صغير أو رقم أو _.");
     if (p1.length < 6) return show("err", "كلمة المرور ٦ حروف/أرقام على الأقل.");
     if (p1 !== p2) return show("err", "كلمتا المرور مش متطابقتين.");
