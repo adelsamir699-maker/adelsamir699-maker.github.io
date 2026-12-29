@@ -2349,7 +2349,9 @@
       if (!localStorage.getItem(LS_SUPPLIERS)) saveSuppliers();
       if (!localStorage.getItem(LS_SUP_TXS)) saveSupplierTxs();
       if (!localStorage.getItem(LS_PURCHASES)) savePurchases();
-      if (!accountsCacheHas()) saveAccounts();
+      /* 🛡 بناء 545: الشجرة الافتراضية ما تتحفظش ولا تترفع لشركة سحابية — كانت بتتحط في
+         طابور الرفع وتولّد صفوفًا بأرقام محلية مش موجودة على السحابة (مصدر تكرار 4.1 و1). */
+      if (!accountsCacheHas() && !(window.DATA && DATA.orgId && DATA.orgId())) saveAccounts();
       if (!localStorage.getItem(LS_JOURNAL)) persistJournal();
       if (!localStorage.getItem(LS_USERS)) saveUsers();
       if (!localStorage.getItem(LS_VOUCHERS)) saveVouchers();
@@ -19149,6 +19151,8 @@ id: nextVoucherId(),
       accounts.find((x) => x && String(x.nameAr || "").trim() === "شيكات تحت التحصيل");
     if (g) return g;
     const root = accounts.find((x) => x && Number(x.parentId) === 0 && String(x.code || "") === "1");
+    /* 🛡 بناء 545: ممنوع إنشاء تلقائي على شجرة مش مؤكدة */
+    if (!accountsTreeTrusted()) return null;
     g = { id: nextAccountId(), code: code, nameAr: "شيكات تحت التحصيل", type: "asset", parentId: root ? root.id : 0, openingBalance: 0, isActive: true };
     accounts.push(g);
     try { saveAccounts(); } catch (e) { }
@@ -19171,6 +19175,8 @@ id: nextVoucherId(),
     // من غير ما نحقن كودًا منقّطًا يخلط الدليل ويكسر تجميع الفروع (acsIsDotFreeChart).
     if (acsIsDotFreeChart()) {
       const parent = checksGroupAcc();
+      /* 🛡 بناء 545: ممنوع إنشاء تلقائي على شجرة مش مؤكدة */
+      if (!accountsTreeTrusted()) return null;
       const ch = { id: nextAccountId(), code: "117", nameAr: CHECKS_ACC_NAME, type: "asset", parentId: parent ? parent.id : 0, openingBalance: 0, isActive: true };
       accounts.push(ch);
       try { saveAccounts(); } catch (e) { }
@@ -19191,6 +19197,8 @@ id: nextVoucherId(),
     const a = accByCode(CHECKS_PAY_ACC_CODE, "شيكات مستحقة");
     if (a) return a;
     if (acsIsDotFreeChart()) {
+      /* 🛡 بناء 545: ممنوع إنشاء تلقائي على شجرة مش مؤكدة */
+      if (!accountsTreeTrusted()) return null;
       const parent = accByCode("2.1", "الخصوم المتداولة") || accByCode("2", "الخصوم");
       const ch = { id: nextAccountId(), code: "214", nameAr: "شيكات مستحقة للموردين", type: "liability", parentId: parent ? parent.id : 0, openingBalance: 0, isActive: true };
       accounts.push(ch);
@@ -26398,14 +26406,54 @@ id: nextVoucherId(),
     });
     return map;
   })();
+  /* 🛡 بناء 545 — حارس الشجرة المؤكدة (بلاغ المالك 29/12: «في حسابات مكررة» — 4.1 ثم 1).
+     الجذر المقاس: أي إنشاء تلقائي لحساب كان بيشتغل على شجرة **ناقصة أو قديمة** على الجهاز
+     (كاش قديم/مفتاح شركة تانية/سحب لسه ما خلصش)، فيكمّل الكود الناقص بصف جديد برقم محلي
+     جديد — والسحابة تقبله لأن هوية الحساب (org_id, local_id) ومفيش قيد فريد على الكود.
+     القاعدة الجديدة: في شركة سحابية، ممنوع أي إنشاء تلقائي قبل ما شجرة الشركة تنزل كاملة. */
+  function accountsTreeTrusted() {
+    /* النسخة المكتبية: مفيش سحابة أصلًا والشجرة المحلية على القرص هي المرجع ⇒ ما نمنعش الإنشاء فيها */
+    try { if (window.mzNative) return true; } catch (e) { }
+    let org = "";
+    try { org = (window.DATA && DATA.orgId && DATA.orgId()) || ""; } catch (e) { org = ""; }
+    if (!org) return true;                        /* وضع محلي أو قبل الدخول: الشجرة المحلية هي المرجع */
+    if (typeof accountsSnapshotIncomplete !== "undefined" && accountsSnapshotIncomplete) return false;
+    if (typeof accountsCacheProvisional !== "undefined" && accountsCacheProvisional) return false;
+    return !!(typeof accountsCloudReady !== "undefined" && accountsCloudReady);
+  }
+  /* 🛡 بناء 545: بحث أوسع قبل أي إنشاء — كود حرفي (بعد trim) · كود مكافئ بلا نقاط ·
+     نفس الاسم/النوع (accByCode) · كود موجود على السحابة برقم تاني. الموجود يتنشّط ويتستخدم. */
+  function findStdAccount(code, nameHint) {
+    const c = String(code == null ? "" : code);
+    let a = accounts.find((x) => x && String(x.code || "").trim() === c);
+    if (a) return a;
+    const bare = c.replace(/\./g, "");
+    if (bare && bare !== c) {
+      a = accounts.find((x) => x && String(x.code || "").trim() === bare);
+      if (a) return a;
+    }
+    a = accByCode(c, nameHint);
+    if (a) return a;
+    try {
+      const cloudId = (typeof accountsCloudCodes === "object" && accountsCloudCodes) ? accountsCloudCodes[c] : null;
+      if (cloudId != null) {
+        a = accounts.find((x) => x && String(x.id) === String(cloudId));
+        if (a) return a;
+      }
+    } catch (e) { }
+    return null;
+  }
   function ensureJrnAccount(code) {
     const c = String(code == null ? "" : code);
     const meta = STD_CHART[c];
     if (!meta) return null;                       // غير قياسي: ما نخمّنش ولا ننشئ
-    let a = accounts.find((x) => x && String(x.code) === c);
+    let a = findStdAccount(c, meta.name);
     if (a) { if (a.isActive === false) a.isActive = true; return a; }
-    a = accByCode(c, meta.name);                  // احتياطي: بالاسم/الكود بلا نقاط (أدلة قديمة)
-    if (a) { if (a.isActive === false) a.isActive = true; return a; }
+    /* 🛡 بناء 545: ممنوع إنشاء تلقائي على شجرة مش مؤكدة (كان مصدر الأكواد المكررة) */
+    if (!accountsTreeTrusted()) {
+      try { warnAccountOnce("skip:" + c, "الحساب " + c + " مش موجود في الشجرة المؤكدة — الإنشاء التلقائي متوقف لحد ما شجرة الشركة تنزل كاملة. راجع الدليل لو الكود ناقص فعلًا."); } catch (e) { }
+      return null;
+    }
     const parent = meta.parent ? ensureJrnAccount(meta.parent) : null;
     a = { id: nextAccountId(), code: c, nameAr: meta.name, type: meta.type, parentId: parent ? parent.id : 0, openingBalance: 0, isActive: true };
     accounts.push(a);
