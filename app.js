@@ -36857,51 +36857,180 @@ const pwEye = document.getElementById("btnShowPass");
       });
       dlg.querySelector("#delFullBtn").addEventListener("click", () => {
         dlg.remove();
-        if (!confirm("حذف شركة «" + name + "» نهائيًا بكل بياناتها المخزنة (عملاء، مبيعات، حسابات...)?\nسيتم أولًا حفظ نسخة احتياطية كاملة على جهازك لتستعيدها في أي وقت.\nملاحظة: الملف يحفظ بيانات الشركة (وليس حسابات أعضائها) — لو رجّعتها لاحقًا ستعيد إنشاء حساب الدخول من الإدارة.\nلا يمكن التراجع عن الحذف من السحابة.")) return;
-        toast("جارٍ تجهيز النسخة الاحتياطية قبل الحذف...", "info");
-        // 🆕 بناء 124: نسخة ما قبل الحذف بتتبني من اللقطة الشاملة (٣٦ جدول)، ولو أي
-        // جدول ناقص فيها الحذف بيترفض — مامنعش شركة تتحذف بسبب نسخة احتياطية أنقص منها
-        ownerBackupPack(orgId).then((pack) => {
-          if (!pack) throw new Error("لا توجد بيانات قابلة للنسخ الاحتياطي");
-          const cov = backupCoverage(pack, ORG_SCOPE);
-          if (cov.missing.length) throw new Error("النسخة الاحتياطية ما شملتش: " + cov.missing.join("، ") + " — الحذف مرفوض");
-          const covTxt = coverageNote(cov);
-          const jsonStr = JSON.stringify(pack, null, 2);
-          const blob = new Blob([jsonStr], { type: "application/json" });
-          const safeName = (name || "شركة").replace(/[\\/:*?"<>|]/g, "_").trim() || "شركة";
-          const fname = "mizan-company-backup-" + safeName + "-" + (todayISO ? todayISO() : new Date().toISOString().slice(0, 10)) + ".json";
-          const saveFile = (resolve) => {
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
-            a.download = fname;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-            resolve(true);
-          };
-          const finishSave = () => (DATA.adminDeleteOrg(orgId, "full")
-            .then(() => { toast("تم حفظ النسخة الاحتياطية على جهازك — " + coverageNote(backupCoverage(pack, ORG_SCOPE)) + " — وحُذفت الشركة نهائيًا من السحابة.", "ok"); })
-            .catch((e) => { toast("خُزّنت النسخة الاحتياطية، لكن تعذّر حذف الشركة: " + (e.message || e), "error"); })
-            .then(() => renderAdminOrgs()));
-          if (window.showSaveFilePicker) {
-            window.showSaveFilePicker({
-              suggestedName: fname,
-              types: [{ description: "JSON", accept: { "application/json": [".json"] } }]
-            }).then((handle) => {
-              return handle.createWritable().then((w) => w.write(blob).then(() => w.close()));
-            }).then(() => {
-              finishSave();
-            }).catch((e) => {
-              if (e && e.name === "AbortError") { toast("تم إلغاء الحفظ — لم تُحذف الشركة.", "warning"); return; }
-              saveFile(() => finishSave());
-            });
-          } else {
-            finishSave();
-          }
-        }).catch((e) => toast("خطأ في تجهيز النسخة الاحتياطية: " + (e.message || e), "error"));
+        openFullDeleteDialog(orgId, name);
       });
       dlg.querySelector("#delCancel").addEventListener("click", () => dlg.remove());
     }).catch((e) => toast("خطأ: " + (e.message || e), "error"));
   };
+
+  /* 🆕 بناء 546 (طلب المالك 30/12/2026: «انا عايز انى اقدر انا احذف حتى لو الشركه لها بيانات»):
+     الحذف الكامل بقى بيمشي بالترتيب ده، وأي خطوة تفشل = مفيش حذف:
+       ١) عدّاد السجلات من السيرفر (تأكيد نهائي بالعدد: كام سطر وكام حساب)
+       ٢) كتابة اسم الشركة بالحرف + كلمة سر المالك
+       ٣) نسخة احتياطية كاملة تتنزّل على الجهاز (ولو اتلغت أو فشلت: الحذف موقوف)
+       ٤) الحذف من السيرفر: كل جدول فيه org_id + الحسابات + صف الشركة (ترقية ٨٨)
+       ٥) تحقق بعد الحذف إن الشركة اختفت من القائمة (ومن القاعدة: الدالة بترفض ترجّع
+          نجاح لو فيه سطر فاضل في أي جدول)
+     حماية شركة المالك باقية زي ما هي: الزرار مش بيظهر لها، والدالة نفسها بترفضها. */
+  var DEL_TABLE_AR = {
+    sales: "فواتير بيع", sale_items: "أصناف فواتير البيع",
+    purchases: "فواتير شراء", purchase_items: "أصناف فواتير الشراء",
+    sale_returns: "مرتجعات بيع", sale_return_items: "أصناف مرتجعات البيع",
+    purchase_returns: "مرتجعات شراء", purchase_return_items: "أصناف مرتجعات الشراء",
+    customers: "عملاء", suppliers: "موردين", products: "أصناف",
+    accounts: "حسابات (شجرة)", journal_entries: "قيود", journal_lines: "سطور قيود",
+    treasury: "خزائن", vouchers: "سندات",
+    customer_txs: "حركات عملاء", supplier_txs: "حركات موردين",
+    warehouses: "مخازن", units: "وحدات", categories: "تصنيفات", owners: "أصحاب",
+    fixed_assets: "أصول ثابتة", audit_logs: "سجل نشاط",
+    profiles: "حسابات/بروفايلات الشركة", presence: "حضور (متصل الآن)",
+    mizan_documents: "مستندات", mizan_retired_codes: "أكواد ملغاة",
+    mizan_invoice_seq: "عدّادات فواتير", mizan_created_accounts: "حسابات منشأة",
+    mizan_sessions: "جلسات دخول", car_trips: "رحلات سيارات", cashier_shifts: "ورديات كاشير",
+    password_changes: "تغييرات كلمات مرور"
+  };
+
+  function delCountsHtml(c) {
+    if (!c) return "";
+    const tabs = c.tables || {};
+    const keys = Object.keys(tabs).filter((k) => k.indexOf("_left_") !== 0)
+      .sort((a, b) => (Number(tabs[b]) || 0) - (Number(tabs[a]) || 0));
+    let rows = "";
+    keys.forEach((k) => {
+      rows += "<tr><td>" + esc(DEL_TABLE_AR[k] || k) + "</td><td style=\"text-align:left;font-weight:800\">" + (Number(tabs[k]) || 0) + "</td></tr>";
+    });
+    if (!rows) rows = "<tr><td colspan=\"2\">الشركة فاضية — مفيش سجلات.</td></tr>";
+    return '<p class="login-sub" style="margin:0 0 6px">هيتحذف من السحابة نهائيًا: <b>' + (Number(c.total_rows) || 0) +
+      "</b> سطر بيانات + <b>" + (Number(c.members) || 0) + "</b> حساب دخول.</p>" +
+      '<div style="max-height:220px;overflow:auto;border:1px solid #e3e6ea;border-radius:8px">' +
+      '<table class="data-table" style="margin:0"><thead><tr><th>الجدول</th><th>عدد السطور</th></tr></thead><tbody>' +
+      rows + "</tbody></table></div>";
+  }
+
+  function saveBackupBlob(blob, fname) {
+    return new Promise((resolve, reject) => {
+      const anchorSave = () => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+        resolve(true);
+      };
+      if (window.showSaveFilePicker) {
+        window.showSaveFilePicker({
+          suggestedName: fname,
+          types: [{ description: "JSON", accept: { "application/json": [".json"] } }]
+        }).then((handle) => handle.createWritable().then((w) => w.write(blob).then(() => w.close())))
+          .then(() => resolve(true))
+          .catch((e) => {
+            if (e && e.name === "AbortError") { reject(new Error("CANCEL")); return; }
+            anchorSave();
+          });
+      } else {
+        anchorSave();
+      }
+    });
+  }
+
+  function openFullDeleteDialog(orgId, name) {
+    const shown = (name || "").trim() || "بدون اسم";
+    const dlg = document.createElement("div");
+    dlg.className = "modal-overlay";
+    dlg.id = "delOrgFullModal";
+    dlg.innerHTML = '<div class="modal-box">' +
+      '<div class="panel-title">💥 حذف نهائي: <b>' + esc(shown) + "</b></div>" +
+      '<p class="login-sub" style="color:#b42318;font-weight:800">ده حذف الشركة بكل بياناتها من السحابة — مفيش رجوع بعد التنفيذ.</p>' +
+      '<div id="delfCounts" class="login-sub" style="margin:8px 0">جارٍ عدّ سجلات الشركة من السيرفر...</div>' +
+      '<p class="login-sub" style="margin:8px 0 4px">اكتب <b>اسم الشركة</b> بالحرف للتأكيد:</p>' +
+      '<input id="delfName" class="inp" placeholder="' + esc(shown) + '" autocomplete="off" />' +
+      '<p class="login-sub" style="margin:8px 0 4px">كلمة سر المالك (حسابك):</p>' +
+      '<input id="delfPass" class="inp" type="password" placeholder="كلمة مرور المالك" autocomplete="current-password" />' +
+      '<div class="feat-btns" style="flex-direction:column;gap:8px;align-items:stretch;margin-top:10px">' +
+      '<button class="btn red" type="button" id="delfGo" disabled>💥 نسخة احتياطية ثم حذف نهائي</button>' +
+      '<button class="btn gray" type="button" id="delfCancel">إلغاء</button>' +
+      "</div></div>";
+    document.body.appendChild(dlg);
+
+    const cntBox = dlg.querySelector("#delfCounts");
+    const nameEl = dlg.querySelector("#delfName");
+    const passEl = dlg.querySelector("#delfPass");
+    const goBtn = dlg.querySelector("#delfGo");
+    let counts = null;
+
+    const refresh = () => {
+      const okName = (nameEl.value || "").trim() === shown;
+      const okPass = (passEl.value || "").length > 0;
+      goBtn.disabled = !(counts && okName && okPass);
+    };
+    nameEl.addEventListener("input", refresh);
+    passEl.addEventListener("input", refresh);
+
+    DATA.adminOrgCounts(orgId).then((c) => {
+      if (!c) throw new Error("السيرفر ما رجّعش عدّادات");
+      counts = c;
+      cntBox.innerHTML = delCountsHtml(c);
+      refresh();
+    }).catch((e) => {
+      cntBox.innerHTML = '<span style="color:#b42318;font-weight:700">تعذّر عدّ سجلات الشركة من السيرفر: ' +
+        esc(e.message || e) + " — الحذف موقوف لحد ما العدّ يشتغل.</span>";
+    });
+
+    dlg.querySelector("#delfCancel").addEventListener("click", () => dlg.remove());
+    goBtn.addEventListener("click", () => {
+      const typed = (nameEl.value || "").trim();
+      const pass = passEl.value || "";
+      if (typed !== shown) { toast("اكتب اسم الشركة بالحرف («" + shown + "») للتأكيد", "warning"); return; }
+      if (!pass) { toast("اكتب كلمة سر المالك", "warning"); return; }
+      if (!counts) { toast("العدّادات لسه ما وصلتش من السيرفر — استنى لحظة", "warning"); return; }
+      goBtn.disabled = true;
+      goBtn.textContent = "⏳ جارٍ تجهيز النسخة الاحتياطية...";
+      let pack = null;
+      DATA.adminOrgBackup(orgId).then((p) => {
+        if (!p || !p.tables) throw new Error("السيرفر ما رجّعش نسخة احتياطية");
+        // التحقق: كل جدول فيه سطور لازم يبقى في الملف بنفس العدد اللي هيتحذف
+        const want = counts.tables || {};
+        const bad = Object.keys(want).filter((t) => !Array.isArray(p.tables[t]) || p.tables[t].length !== Number(want[t]));
+        if (bad.length) throw new Error("النسخة الاحتياطية ناقصة: " + bad.join("، ") + " — الحذف موقوف");
+        let gotRows = 0;
+        Object.keys(p.tables).forEach((t) => { gotRows += (p.tables[t] || []).length; });
+        if (gotRows !== Number(counts.total_rows || 0)) {
+          throw new Error("عدد سطور النسخة (" + gotRows + ") مش مطابق لعدد السطور اللي هتتحذف (" + counts.total_rows + ") — الحذف موقوف");
+        }
+        pack = p;
+        const blob = new Blob([JSON.stringify(p, null, 2)], { type: "application/json" });
+        if (blob.size < 200) throw new Error("النسخة الاحتياطية طلعت فاضية — الحذف موقوف");
+        const safeName = (shown || "شركة").replace(/[\\/:*?"<>|]/g, "_").trim() || "شركة";
+        const fname = "mizan-company-backup-" + safeName + "-" + (todayISO ? todayISO() : new Date().toISOString().slice(0, 10)) + ".json";
+        return saveBackupBlob(blob, fname).then((ok) => {
+          if (!ok) throw new Error("النسخة الاحتياطية ما اتنزّلتش — الحذف موقوف");
+          return fname;
+        });
+      }).then((fname) => {
+        goBtn.textContent = "⏳ جارٍ الحذف من السيرفر...";
+        return DATA.adminDeleteOrgFull(orgId, shown, pass).then((res) => ({ res: res, fname: fname }));
+      }).then((out) => {
+        return DATA.adminOrgs().then((list) => {
+          const still = (list || []).some((o) => String(o.org_id) === String(orgId));
+          if (still) throw new Error("السيرفر قال تم، لكن الشركة لسه ظاهرة في القائمة — مفيش حذف مكرر، راجع معايا");
+          const res = out.res || {};
+          const totalRows = (res && res.total_rows) || counts.total_rows || 0;
+          const members = (res && res.members) || counts.members || 0;
+          dlg.remove();
+          toast("اتحذفت شركة «" + shown + "» نهائيًا: " + totalRows + " سطر + " + members +
+            " حساب — والنسخة الاحتياطية اتنزّلت على جهازك (" + out.fname + ").", "ok");
+          renderAdminOrgs();
+        });
+      }).catch((e) => {
+        const msg = (e && e.message) || String(e);
+        goBtn.disabled = false;
+        goBtn.textContent = "💥 نسخة احتياطية ثم حذف نهائي";
+        if (msg === "CANCEL") toast("تم إلغاء حفظ النسخة الاحتياطية — لم تُحذف الشركة.", "warning");
+        else toast("الحذف موقوف: " + msg, "error");
+      });
+    });
+  }
 
   // 🆕 (المهمة المزدوجة) تفريغ شركة كمنشأة جديدة — للمالك فقط:
   // ببوّابة كلمة سر المالك + تأكيد كتابي باسم الشركة + نسخة احتياطية اختيارية.

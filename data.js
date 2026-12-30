@@ -1115,6 +1115,34 @@
       return Array.isArray(d) ? (d[0] || null) : d;
     });
   }
+  /* 🆕 بناء 546 (طلب المالك 30/12/2026: «عايز أقدر أحذف حتى لو الشركة لها بيانات»):
+     عدّاد سجلات الشركة قبل الحذف + الحذف الكامل من السيرفر ببوّابة كلمة سر المالك.
+     الدالتان على القاعدة الحيّة (ترقية ٨٨) — لو مش منفّذة بترجع خطأ واضح للمالك. */
+  function adminOrgCounts(orgId) {
+    return sb.rpc("mizan_admin_org_counts", { p_org_id: orgId }).then(function (r) {
+      if (r.error) throw r.error;
+      var d = r.data;
+      return Array.isArray(d) ? (d[0] || null) : d;
+    });
+  }
+  /* 🆕 بناء 546: نسخة احتياطية كاملة لشركة واحدة من السيرفر — كل جدول فيه org_id.
+     بتُستخدم قبل حذف الشركة: لو النسخة ما كملتش، الحذف ما يمشيش. */
+  function adminOrgBackup(orgId) {
+    return sb.rpc("mizan_admin_org_backup", { p_org_id: orgId }).then(function (r) {
+      if (r.error) throw r.error;
+      var d = r.data;
+      return Array.isArray(d) ? (d[0] || null) : d;
+    });
+  }
+  function adminDeleteOrgFull(orgId, orgName, password) {
+    return sb.rpc("mizan_admin_delete_org_full", {
+      p_org_id: orgId, p_org_name: orgName || null, p_password: password
+    }).then(function (r) {
+      if (r.error) throw r.error;
+      var d = r.data;
+      return Array.isArray(d) ? (d[0] || null) : d;
+    });
+  }
   function adminDeleteMember(userId) {
     return sb.rpc("mizan_admin_delete_member", { p_user_id: userId }).then(function (r) {
       if (r.error) throw r.error;
@@ -1514,6 +1542,9 @@ function changeMyPassword(oldPass, newPass) {
     adminCreateOrg: adminCreateOrg,
     adminCreateUser: adminCreateUser,
     adminDeleteOrg: adminDeleteOrg,
+    adminOrgCounts: adminOrgCounts,
+    adminOrgBackup: adminOrgBackup,
+    adminDeleteOrgFull: adminDeleteOrgFull,
     adminDeleteMember: adminDeleteMember,
     adminResetPassword: adminResetPassword,
     adminEditOrg: adminEditOrg,
