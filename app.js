@@ -37,7 +37,18 @@
      وبشرط إن الطابع يطابق (أو مفيش شركة = النسخة المكتبية). */
   const LS_ACCOUNTS_ORG = "mizan_accounts_org_v1";
   function accountsOrgTag() {
-    try { return (window.DATA && DATA.orgId && DATA.orgId()) || "noorg"; } catch (e) { return "noorg"; }
+    try {
+      const live = (window.DATA && DATA.orgId && DATA.orgId()) || "";
+      if (live) return live;
+      /* 🧱 بناء 547: وقت الإقلاع، قبل استرجاع الجلسة، `orgId()` لسه فاضي — كان الكاش بيتقرا
+         بمفتاح «noorg» (الشجرة الافتراضية) بدل كاش الشركة. الشجرة الافتراضية كانت بتندمج
+         بعد كده مع شجرة السحابة وتولّد صفوفًا مكررة محليًا (بلاغ «كود الحساب مكرر» المتكرر).
+         الشركة معروفة من سياق الأوفلاين المحفوظ ⇒ نقرا كاشها الصح من أول لحظة. */
+      const oc = (window.DATA && DATA.offlineCtx) ? DATA.offlineCtx() : null;
+      const id = oc && oc.org && oc.org.id;
+      if (id) return String(id);
+    } catch (e) { }
+    return "noorg";
   }
   function accountsKey() { return LS_ACCOUNTS + ":" + accountsOrgTag(); }
   var accountsCacheProvisional = false;
@@ -24090,6 +24101,13 @@ id: nextVoucherId(),
     ov.style.cssText = "position:fixed;inset:0;background:rgba(10,20,40,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
     let html = '<div style="background:#fff;border-radius:14px;max-width:960px;width:100%;max-height:86vh;overflow:auto;padding:18px;direction:rtl;text-align:right;box-shadow:0 18px 50px rgba(0,0,0,.35)">';
     html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0;font-size:19px">🔍 فحص الأكواد المكررة</h3><button type="button" class="btn" id="dupCodesClose">إغلاق ✕</button></div>';
+    /* 🧱 بناء 547: الزرار اللي بينضّف المكرر المحلي القديم — الشجرة تتنزّل من السحابة من جديد */
+    html += '<div style="border:1px solid #dde3ee;border-radius:10px;padding:10px;margin:12px 0;background:#f7f9ff">' +
+      '<div style="font-weight:700;font-size:15px">🔄 إعادة تحميل شجرة الحسابات من السحابة</div>' +
+      '<div style="font-size:13px;color:#444;margin:4px 0 8px">لو الرسالة لسه بتطلع: بتنزّل نسخة احتياطية من الشجرة الحالية الأول، وبعدها تمسح الشجرة المحفوظة على الجهاز وتنزّلها من السحابة من جديد. الفواتير والقيود ما بتتلمسش.</div>' +
+      '<button type="button" class="btn blue" id="dupReloadBtn">🔄 إعادة تحميل الشجرة من السحابة</button>' +
+      '<div id="dupReloadMsg" style="margin-top:8px;font-size:13px;color:#0a6b3d;min-height:18px">' + esc(chartReloadLastMsg || "") + '</div>' +
+      '</div>';
     if (!groups.length) {
       html += '<p style="margin:14px 0;font-size:15px">مفيش أي كود مكرر في شجرة الحسابات. الشجرة سليمة ✓</p>';
     } else {
@@ -24123,6 +24141,19 @@ id: nextVoucherId(),
     document.body.appendChild(ov);
     const close = document.getElementById("dupCodesClose");
     if (close) close.addEventListener("click", function () { ov.remove(); });
+    const rlBtn = document.getElementById("dupReloadBtn");
+    if (rlBtn) rlBtn.addEventListener("click", function () {
+      if (rlBtn.disabled) return;
+      rlBtn.disabled = true;
+      chartReloadClick(document.getElementById("dupReloadMsg")).then(function (r) {
+        rlBtn.disabled = false;
+        if (r && r.ok) {
+          dupCodesShow();
+          const m2 = document.getElementById("dupReloadMsg");
+          if (m2) { m2.textContent = r.msg || ""; m2.style.color = "#0a6b3d"; }
+        }
+      });
+    });
     ov.addEventListener("click", function (e) {
       if (e.target === ov) ov.remove();
     });
@@ -24136,6 +24167,133 @@ id: nextVoucherId(),
         if (m) m.textContent = r.msg || (r.ok ? "تم التصحيح على الجهاز ده فقط — السحابة ما اتلمستش." : "مش ممكن.");
         if (r.ok) setTimeout(function () { dupCodesShow(); }, 600);
       });
+    });
+  }
+  /* ===== 🧱 بناء 547: «إعادة تحميل شجرة الحسابات من السحابة» =====
+     العلة اللي بتحلها: صفوف مكررة قديمة عالقة في كاش الشجرة على الجهاز (الكود موجود على
+     السحابة برقم محلي تاني). بناء 545 وقف تكوّن مكرر جديد، لكن الصفوف القديمة بتفضل في
+     الكاش، فرواية «كود الحساب … مكرر» بتفضل تطلع كل مرة.
+     الترتيب الملزم: (١) نسخة احتياطية للشجرة الحالية تتنزّل كملف ⇒ (٢) مسح كاش شجرة
+     الحسابات المحلي **بس** ⇒ (٣) سحب الشجرة من السحابة كما هي ⇒ (٤) إعادة الرسم ورسالة
+     بعدد الحسابات اللي نزلت.
+     ممنوع يشتغل وهو مش متصل، أو وفيه رفع شجرة معلّق — عشان ما يضيّعش تعديلات المستخدم.
+     الفواتير والقيود ما بتتمسحش: اللي بيتغيّر دليل الحسابات بس، وسطور القيود اللي كانت
+     بتشاور على صف مكرر محلي بتنتقل للحساب الصح بنفس الكود (نفس علاج ما بعد أي سحب). */
+  function chartReloadPendingCount() {
+    let n = 0;
+    try {
+      const q = (outboxAll() || {}).accounts;
+      if (q) {
+        if (Array.isArray(q.i)) n += q.i.length;
+        if (Array.isArray(q.r)) n += q.r.length;
+      }
+    } catch (e) { }
+    try { if (accountsDirty && accountsDirty.size) n += accountsDirty.size; } catch (e) { }
+    try { if (accountsRemoved && accountsRemoved.size) n += accountsRemoved.size; } catch (e) { }
+    return n;
+  }
+  function chartReloadWhyNot() {
+    try {
+      if (!(window.DATA && DATA.orgId && DATA.orgId())) return "الزرار ده بيشتغل جوه شركة بعد الدخول — مش على شاشة الدخول.";
+      if (navigator.onLine === false) return "مفيش اتصال بالإنترنت دلوقتي — الزرار ما اشتغلش ومسحش أي حاجة.";
+      if (!A.online || !window.CLOUD || typeof window.CLOUD.reloadAccounts !== "function") return "مفيش اتصال بالسحابة دلوقتي — الزرار ما اشتغلش ومسحش أي حاجة.";
+      const pend = chartReloadPendingCount();
+      if (pend > 0) return "فيه " + pend + " تعديل على الدليل لسه ما اترفعش للسحابة — استنى الرفع يخلص وجرّب تاني. مامسحتش أي حاجة.";
+      return null;
+    } catch (e) { return "مش قادر أتأكد من الاتصال بالسحابة — الزرار ما اشتغلش."; }
+  }
+  function chartReloadBackupName() {
+    let org = "mizan";
+    try { org = safeFilePart((settings && settings.orgName) || "mizan") || "mizan"; } catch (e) { }
+    return "شجرة الحسابات - " + org + " - " + todayISO() + ".json";
+  }
+  function chartReloadRun() {
+    const why = chartReloadWhyNot();
+    if (why) return Promise.reject(new Error(why));
+    const before = (accounts || []).length;
+    const beforeDup = dupAccGroups().length;
+    let pack;
+    try {
+      pack = {
+        kind: "mizan-accounts-tree",
+        exportedAt: new Date().toISOString(),
+        build: window.MIZAN_BUILD || null,
+        org: { id: (DATA.org && DATA.org() ? DATA.org().id : null), name: (settings && settings.orgName) || "" },
+        counts: { accounts: before, duplicateCodes: beforeDup, journalEntries: (journalEntries || []).length, sales: (sales || []).length },
+        accounts: accounts
+      };
+    } catch (e) { pack = { kind: "mizan-accounts-tree", exportedAt: new Date().toISOString(), accounts: accounts }; }
+    /* (١) نسخة أمان محلية فورية + ملف بيتنزّل — ولو الحفظ اتلغى أو فشل ما نكملش */
+    try { localStorage.setItem("mizan_accounts_backup_" + Date.now(), JSON.stringify(accounts || [])); } catch (e) { }
+    return saveJsonFileToChosenPlace(JSON.stringify(pack, null, 2), chartReloadBackupName()).then(function () {
+      /* (٢) مسح كاش شجرة الحسابات المحلي بس (اتأكدنا فوق إن مفيش رفعة شجرة معلّقة) */
+      try { accountsDirty = new Set(); accountsRemoved = new Set(); } catch (e) { }
+      try { outboxSave("accounts", new Set(), new Set()); } catch (e) { }
+      try { localStorage.removeItem(accountsKey()); } catch (e) { }
+      try {
+        const rej = (window.MIZAN_SYNC_REJECT && MIZAN_SYNC_REJECT.list) ? MIZAN_SYNC_REJECT.list() : [];
+        (rej || []).forEach(function (r) {
+          if (r && String(r.table) === "accounts") { try { MIZAN_SYNC_REJECT.clear("accounts", r.id); } catch (e) { } }
+        });
+      } catch (e) { }
+      accounts = [];
+      /* (٣) سحب الشجرة من السحابة كما هي — قراءة فقط، بلا دمج مع المحلي */
+      return window.CLOUD.reloadAccounts();
+    }).then(function (list) {
+      if (!Array.isArray(list) || !list.length) {
+        throw new Error("السحابة رجّعت شجرة فاضية — مامسحتش ولا كتبت حاجة، والنسخة الاحتياطية محفوظة عندك.");
+      }
+      accounts = list.slice();
+      /* السحابة بقت المرجع ⇒ الشجرة مؤكدة ومفيش صفوف «مجهولة» بعد اليوم */
+      try { accountsSnapshotIncomplete = false; uncertainLocalAccountIds = new Set(); } catch (e) { }
+      try {
+        const codes = {};
+        accounts.forEach(function (a) { const c = String((a && a.code) || "").trim(); if (c) codes[c] = String(a.id); });
+        accountsCloudCodes = codes;
+        accountsCloudOrg = String((DATA.orgId && DATA.orgId()) || "");
+        accountsCloudReady = true;
+      } catch (e) { }
+      try { accountsRebase(); } catch (e) { }
+      try { accountsCacheSet(JSON.stringify(accounts)); } catch (e) { }
+      try { mirror(); } catch (e) { }
+      /* سطور القيود اللي كانت بتشاور على صف مكرر محلي ⇒ تنتقل للحساب الصح بنفس الكود */
+      let healed = 0;
+      try { healed = healOrphanJrnLines() || 0; } catch (e) { }
+      try { recomputeAccountBalances(); } catch (e) { }
+      try { Object.keys(accountWarned || {}).forEach(function (k) { delete accountWarned[k]; }); } catch (e) { }
+      try { renderAccounts(); } catch (e) { }
+      try { if (typeof renderJournal === "function") renderJournal(); } catch (e) { }
+      try { syncToLocalDisk(); } catch (e) { }
+      try { addActivity("الدليل", "إعادة تحميل شجرة الحسابات من السحابة: " + before + " ⇒ " + accounts.length + " حساب"); } catch (e) { }
+      return { before: before, after: accounts.length, beforeDup: beforeDup, afterDup: dupAccGroups().length, healed: healed };
+    });
+  }
+  let chartReloadLastMsg = "";
+  function chartReloadClick(msgEl) {
+    const put = function (txt, color) {
+      chartReloadLastMsg = txt || "";
+      if (msgEl) { msgEl.textContent = chartReloadLastMsg; msgEl.style.color = color || "#0a6b3d"; }
+      if (chartReloadLastMsg) {
+        try { toast(chartReloadLastMsg, color === "#b3261e" ? "error" : (color === "#8a6d00" ? "warning" : "success")); } catch (e) { }
+      }
+    };
+    const why = chartReloadWhyNot();
+    if (why) { put(why, "#b3261e"); return Promise.resolve({ ok: false, msg: chartReloadLastMsg }); }
+    if (!window.confirm("إعادة تحميل شجرة الحسابات من السحابة؟\n\nهتتنزّل نسخة احتياطية من الشجرة الحالية الأول، وبعدها الشجرة المحفوظة على الجهاز تمسح وتنزل من السحابة. الفواتير والقيود ما بتتلمسش.")) {
+      put("اتلغى — مامسحتش أي حاجة.", "#8a6d00");
+      return Promise.resolve({ ok: false, msg: chartReloadLastMsg });
+    }
+    put("جارٍ تجهيز النسخة الاحتياطية...", "#0a6b3d");
+    return chartReloadRun().then(function (r) {
+      let msg = "تم ✓ نزلت " + r.after + " حساب من السحابة";
+      if (r.before !== r.after) msg += " (كان على الجهاز " + r.before + ")";
+      msg += r.afterDup === 0 ? "، ومفيش أي كود مكرر." : "، وفاضل " + r.afterDup + " كود مكرر — راجعه من الشاشة دي.";
+      put(msg, r.afterDup === 0 ? "#0a6b3d" : "#8a6d00");
+      return { ok: true, msg: chartReloadLastMsg };
+    }).catch(function (e) {
+      if (e && e.cancelled) { put("اتلغى حفظ النسخة الاحتياطية — مامسحتش أي حاجة.", "#8a6d00"); return { ok: false, msg: chartReloadLastMsg }; }
+      put("ما اتمّتش: " + String((e && e.message) || e).slice(0, 200), "#b3261e");
+      return { ok: false, msg: chartReloadLastMsg };
     });
   }
   function renderAccounts() {
@@ -34080,6 +34238,13 @@ id: nextVoucherId(),
     $("#txtAccountSearch").addEventListener("input", renderAccounts);
     const __dupBtn = $("#btnDupCodes");
     if (__dupBtn) __dupBtn.addEventListener("click", dupCodesShow);
+    /* 🧱 بناء 547: نفس الزرار من شاشة دليل الحسابات مباشرة */
+    const __chartReloadBtn = $("#btnChartReload");
+    if (__chartReloadBtn) __chartReloadBtn.addEventListener("click", function () {
+      if (__chartReloadBtn.disabled) return;
+      __chartReloadBtn.disabled = true;
+      chartReloadClick(null).then(function () { __chartReloadBtn.disabled = false; });
+    });
     $("#btnSaveAccount").addEventListener("click", saveAccount);
     $("#btnCancelAccount").addEventListener("click", () => hideModal("mAccount"));
 
@@ -35605,7 +35770,11 @@ const pwEye = document.getElementById("btnShowPass");
       /* 🧱 بناء 500: الدمج الحقيقي. الرصيد الافتتاحي للصف المحلي بيتضاف للصف الباقي
          اللي على السحابة، وكل سطور القيود والمراجع بتتحوّل لمعرّفه، وبعدها الصف بيتشال.
          لو الصف الباقي مش موجود لأي سبب، الصف المحلي يفضل زي ما هو (وقفة أمان). */
-      if (uncertainLocalAccountIds.has(id)) { retained.push(r); return; }
+      /* 🧱 بناء 547: الصف المحلي «المجهول» اللي كوده محجوز على السحابة هو نسخة مكررة بالتعريف
+         (السحابة بترفض رفعه 409)، وكان بيفضل على الجهاز للأبد ويطلّع تحذير «كود الحساب مكرر»
+         كل دخول. دلوقتي بيدخل نفس مسار الدمج الآمن: الرصيد الافتتاحي ينتقل للصف الباقي،
+         وسطور القيود تتحوّل لمعرّفه، وبعدها الصف المكرر يتشال. */
+      if (uncertainLocalAccountIds.has(id) && !duplicate) { retained.push(r); return; }
       if (duplicate) {
         /* 🧱 بناء 510: لو في نسخة رجوع لسه ما اترفعتش، ممنوع تحويل جديد — بنسيب الصف
            زي ما هو (وقفة) لحد ما السحابة تاخد قيم النسخة، وبعدها التحويل يرجع يشتغل. */

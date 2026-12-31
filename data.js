@@ -1502,6 +1502,8 @@ function changeMyPassword(oldPass, newPass) {
     getProfile: getProfile,
     saveOfflineCtx: saveOfflineCtx,
     restoreOfflineCtx: restoreOfflineCtx,
+    /* 🧱 بناء 547: كاش شجرة الحسابات لازم يعرف الشركة قبل استرجاع الجلسة (شوف accountsOrgTag) */
+    offlineCtx: offlineCtx,
     sesHas: function () { return !!sesRaw(); },
     sesClear: function () { try { localStorage.removeItem(sesKey()); } catch (e) { } },
     authNetErr: function () { return lastAuthNetErr; },

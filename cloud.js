@@ -3146,6 +3146,37 @@
     }).catch(function () { return null; });
   }
 
+  /* 🧱 بناء 547: قراءة شجرة الحسابات من السحابة **لوحدها** (بلا أي جدول تاني) وإرجاعها
+     كصفوف محلية — اللي بيستخدمها زرار «إعادة تحميل شجرة الحسابات من السحابة» في app.js.
+     قراءة فقط: صفر كتابة على السحابة وصفر لمس لأي جدول غير accounts.
+     لو القراءة ناقصة (سقف صفحات) بنرفض بدل ما نرجّع شجرة مقطوعة. */
+  function reloadAccounts() {
+    if (!DATA.readComplete) return Promise.reject(new Error("قراءة السحابة مش متاحة في النسخة دي"));
+    return DATA.readComplete("accounts").then(function (rows) {
+      if (rows && rows.mizanIncomplete === true) {
+        throw new Error("قراءة الشجرة من السحابة ما اكتملتش — مامسحتش ولا كتبت حاجة، جرّب تاني.");
+      }
+      var list = rows || [];
+      var pairs = [], seenId = {}, seenCode = {};
+      list.forEach(function (r) {
+        var loc = META.accounts.fromCloud(r);
+        if (!loc) return;
+        var idNum = (loc.id == null ? null : Number(loc.id));
+        var code = String(loc.code == null ? "" : loc.code).trim();
+        if (idNum != null && seenId[idNum]) return;
+        if (code && seenCode[code]) return;          /* نفس الكود مرتين على السحابة؟ الأول هو المرجع */
+        if (idNum != null) seenId[idNum] = 1;
+        if (code) seenCode[code] = 1;
+        pairs.push({ loc: loc, raw: r });
+      });
+      assignLocalIds("accounts", pairs.map(function (p) { return p.loc; }));
+      W.accounts = pairs.map(function (p) { return p.loc; });
+      W.loadedTables = W.loadedTables || {};
+      W.loadedTables.accounts = true;
+      return W.accounts.slice();
+    });
+  }
+
   window.CLOUD = {
     push: push,
     setTreasuryOpening: setTreasuryOpening,
@@ -3156,6 +3187,7 @@
     listLocalIdsBulk: listLocalIdsBulk,
     useBatchRows: useBatchRows,
     loadAll: loadAll,
+    reloadAccounts: reloadAccounts,
     pullLazyTable: pullLazyTable,
     clientExport: clientExport,
     // 🧱 بناء 248: «جدول الشيكات مش موجود على السحابة خالص» — علامة **ثابتة** (42P01/PGRST205
